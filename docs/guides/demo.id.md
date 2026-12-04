@@ -1,0 +1,84 @@
+# Panduan Demo
+
+Cara menunjukkan template ini ke client dalam sekitar sepuluh menit, dengan data yang langsung menjelaskan poinnya.
+Satu perintah membuat datanya; sisa halaman ini berisi apa yang dijalankan dan apa yang dikatakan.
+
+Pakai database development. Jangan jalankan seed di production.
+
+## 1. Persiapan (sekali)
+
+```bash
+make docker-up
+make env-init            # hanya pertama kali
+make migrate-dev
+make run                 # biarkan terminal ini terbuka
+```
+
+Di terminal lain:
+
+```bash
+read -rsp "Password demo (min 10 karakter): " PW; echo
+printf '%s\n' "$PW" | go run ./cmd/cli demo seed --tenant demo --password-stdin
+unset PW
+```
+
+Perintah ini menyinkronkan endpoint lebih dulu. Aman dijalankan ulang: yang sudah ada dipertahankan, dan
+visibility pengguna dikembalikan sesuai rencana di bawah (izin hanya ditambah, tidak pernah dicabut).
+
+## 2. Data yang dibuat seed
+
+Semua pengguna memakai password yang Anda ketik.
+
+| Tenant | Username | Grup | Melihat di daftar pengguna | Boleh memanggil |
+|---|---|---|---|---|
+| `demo` | `admin` | admin | semua pengguna `demo` | semuanya |
+| `demo` | `supervisor` | supervisor | hanya grup supervisor | lihat, baca, tambah, ubah pengguna |
+| `demo` | `kasir`, `kasir2` | kasir | hanya grup kasir | lihat dan baca pengguna |
+| `demo-b` | `outsider` | kasir | hanya `outsider` | lihat dan baca pengguna |
+
+`demo-b` sengaja punya grup bernama sama (`kasir`): ini menunjukkan bahwa nama grup tidak pernah melintasi tenant.
+
+## 3. Skrip demo
+
+1. **Login sebagai `admin`** (tenant `demo`). Daftar menampilkan keempat pengguna beserta grupnya, misalnya
+   `kasir · kasir`. Buka Groups: `admin` boleh semuanya, `kasir` dibatasi ke grupnya sendiri.
+2. **Login sebagai `kasir`**. Daftar hanya berisi `kasir` dan `kasir2`. `admin` dan `supervisor` tidak muncul, dan
+   meminta mereka lewat id menghasilkan 404. Tab Groups hilang karena grup ini tidak punya izin membaca grup.
+3. **Login sebagai `outsider`** (tenant `demo-b`). Hanya `outsider` yang tampil. Kasir milik `demo` tidak terlihat
+   walaupun nama grupnya sama: tenant diambil dari token, dan database menegakkannya lagi (RLS).
+4. **Ubah aturan secara langsung.** Sebagai `admin`, buka grup `kasir` lalu ubah "Pengguna yang dapat dilihat grup
+   ini" menjadi "Semua pengguna tenant". Login sebagai `kasir` lagi: sekarang semua pengguna `demo` tampil (tidak
+   pernah `demo-b`). Kembalikan ke "Hanya pengguna di grup yang sama". Dari terminal:
+
+```bash
+go run ./cmd/cli group set-visibility --tenant demo --group kasir --visibility tenant
+go run ./cmd/cli group set-visibility --tenant demo --group kasir --visibility group
+```
+
+5. **Tunjukkan API-nya** (Postman atau curl). Login adalah panggilan biasa dengan kode tenant di header:
+
+```bash
+curl -s -X POST http://localhost:8080/api/v1/auth/login -H 'Content-Type: application/json' \
+  -H 'X-Tenant-Code: demo' -d '{"username":"kasir","password":"<password demo>"}'
+curl -s http://localhost:8080/api/v1/users -H "Authorization: Bearer <access_token>"
+```
+
+   Setiap pengguna di jawaban punya `group_id` dan `group_name`.
+
+## 4. Poin yang disampaikan
+
+- Tenant terisolasi dua kali: di aplikasi (setiap query membawa tenant dari token) dan di PostgreSQL (RLS).
+- Izin dimiliki grup dan ditolak kecuali diizinkan (`docs/rbac.md`).
+- Apa yang dilihat grup di daftar pengguna adalah pengaturan terpisah (`user_visibility`), jadi kasir tidak melihat seluruh perusahaan.
+- Semuanya juga tersedia lewat API dan CLI, dan console, aplikasi web, serta aplikasi mobile memakai API yang sama.
+
+## 5. Reset
+
+Jalankan seed lagi untuk mengembalikan visibility pengguna ke rencana (izin yang Anda tambah tetap ada). Untuk menghapus seluruhnya:
+
+```bash
+go run ./cmd/cli tenant suspend --code demo
+go run ./cmd/cli tenant delete --code demo --confirm demo
+go run ./cmd/cli tenant suspend --code demo-b
+go run ./cmd/cli tenant delete --code demo-b --confirm demo-b
+```

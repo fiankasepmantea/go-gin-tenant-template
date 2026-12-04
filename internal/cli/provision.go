@@ -312,16 +312,38 @@ func (p *Provisioner) tenantByCode(ctx context.Context, tenantCode string) (cont
 }
 
 // CreateGroup creates a group (a role) in the tenant. A new group has no permissions: see GrantEndpoints.
+// Its members see every user of the tenant; see CreateGroupWith to limit that.
 func (p *Provisioner) CreateGroup(ctx context.Context, tenantCode, name, description string) (*group.Group, error) {
+	return p.CreateGroupWith(ctx, tenantCode, name, description, group.VisibilityTenant)
+}
+
+// checkVisibility accepts the two values of groups.user_visibility; empty means "tenant".
+func checkVisibility(v string) (string, error) {
+	switch v {
+	case "", group.VisibilityTenant:
+		return group.VisibilityTenant, nil
+	case group.VisibilityGroup:
+		return v, nil
+	}
+	return "", fmt.Errorf("visibility must be %q or %q", group.VisibilityTenant, group.VisibilityGroup)
+}
+
+// CreateGroupWith is CreateGroup with the user visibility: "tenant" (members see every user of the tenant) or
+// "group" (members see only the users of their own group).
+func (p *Provisioner) CreateGroupWith(ctx context.Context, tenantCode, name, description, visibility string) (*group.Group, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || len(name) > 100 {
 		return nil, errors.New("group name must be 1-100 characters")
 	}
-	ctx, err := p.tenantByCode(ctx, tenantCode)
+	visibility, err := checkVisibility(visibility)
 	if err != nil {
 		return nil, err
 	}
-	g := &group.Group{Name: name, Description: description}
+	ctx, err = p.tenantByCode(ctx, tenantCode)
+	if err != nil {
+		return nil, err
+	}
+	g := &group.Group{Name: name, Description: description, UserVisibility: visibility}
 	err = p.tx(ctx, auth.LevelTenant, func(ctx context.Context) error {
 		return p.groups.Create(ctx, g)
 	})
@@ -329,6 +351,28 @@ func (p *Provisioner) CreateGroup(ctx context.Context, tenantCode, name, descrip
 		return nil, conflictOr(err, "group "+name+" in this tenant")
 	}
 	return g, nil
+}
+
+// SetGroupVisibility changes which users the members of an existing group see in the user list.
+func (p *Provisioner) SetGroupVisibility(ctx context.Context, tenantCode, groupName, visibility string) error {
+	visibility, err := checkVisibility(visibility)
+	if err != nil {
+		return err
+	}
+	ctx, err = p.tenantByCode(ctx, tenantCode)
+	if err != nil {
+		return err
+	}
+	return p.tx(ctx, auth.LevelTenant, func(ctx context.Context) error {
+		g, err := p.groups.FindByName(ctx, groupName)
+		if errors.Is(err, core.ErrNotFound) {
+			return fmt.Errorf("group %q does not exist in this tenant", groupName)
+		}
+		if err != nil {
+			return err
+		}
+		return p.groups.Update(ctx, g.ID, map[string]any{"user_visibility": visibility})
+	})
 }
 
 // SetUserGroup puts a user of the tenant into a group of the same tenant.

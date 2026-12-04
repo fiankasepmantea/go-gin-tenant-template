@@ -104,7 +104,7 @@ A group is a role (e.g. `admin`, `cashier`). Permissions are given to a **group*
 
 | Action | Request |
 |---|---|
-| List/create/update/delete groups | `/api/v1/groups` (fields `name`, `description`) |
+| List/create/update/delete groups | `/api/v1/groups` (fields `name`, `description`, `user_visibility`) |
 | See grantable permissions | `GET /api/v1/rbac/endpoints` |
 | See a group's permissions | `GET /api/v1/groups/:id/permissions` |
 | Replace a group's permissions | `PUT /api/v1/groups/:id/permissions` body `{"endpoint_ids":["<uuid>",...]}` |
@@ -114,6 +114,7 @@ Notes:
 - `PUT` **replaces the whole list**. Send the complete list you want; `[]` revokes everything.
 - An unknown id gives 422 and nothing changes.
 - Changes take effect within seconds (caches of up to 30 seconds in some cases).
+- `user_visibility` decides which users the members of the group see in the user list: `tenant` (everyone in your tenant, the default) or `group` (only the users of their own group). Users of another tenant are never shown. Set `group` for roles such as `cashier` that should not see the whole company.
 - A group that still has users cannot be deleted (409 `conflict`). Move or delete its users first.
 - Be careful with your own group: do not revoke the permission to manage permissions from the group you use.
 - New features from later releases are not granted to groups automatically; the service provider will tell you, or you grant them with the `PUT` above.

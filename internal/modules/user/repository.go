@@ -11,6 +11,7 @@ import (
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/auth"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/database"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/idgen"
+	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/tenant"
 )
 
 // Repository for tenant-scoped users. The built-in methods (Create, GetByID, List, ...) are always limited to
@@ -149,4 +150,104 @@ func (r *Repository) Taken(ctx context.Context, usernames, emails []string) (use
 		emailsTaken[f.Email] = true
 	}
 	return usernamesTaken, emailsTaken, nil
+}
+
+// List is core.Repository.List plus the name of the group of every user.
+func (r *Repository) List(ctx context.Context, p core.ListParams) (core.Page[User], error) {
+	page, err := r.Repository.List(ctx, p)
+	if err != nil {
+		return page, err
+	}
+	ptrs := make([]*User, len(page.Items))
+	for i := range page.Items {
+		ptrs[i] = &page.Items[i]
+	}
+	if err := r.fillGroupNames(ctx, ptrs); err != nil {
+		return page, err
+	}
+	return page, nil
+}
+
+// GetByID is core.Repository.GetByID plus the name of the group of the user.
+func (r *Repository) GetByID(ctx context.Context, id string) (*User, error) {
+	u, err := r.Repository.GetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if err := r.fillGroupNames(ctx, []*User{u}); err != nil {
+		return nil, err
+	}
+	return u, nil
+}
+
+// fillGroupNames sets GroupName on the users that have a group, with one query for all of them. Only groups of
+// the tenant in the context are read.
+func (r *Repository) fillGroupNames(ctx context.Context, users []*User) error {
+	var ids []string
+	seen := map[string]bool{}
+	for _, u := range users {
+		if u.GroupID != nil && !seen[*u.GroupID] {
+			seen[*u.GroupID] = true
+			ids = append(ids, *u.GroupID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	tid, ok := tenant.IDFrom(ctx)
+	if !ok {
+		return core.ErrNoTenant
+	}
+	var rows []struct{ GroupID, Name string }
+	err := database.From(ctx, r.db).Table("groups").
+		Select("group_id::text AS group_id, name").
+		Where("tenant_id = ? AND group_id IN ? AND deleted_at IS NULL", tid, ids).
+		Find(&rows).Error
+	if err != nil {
+		return fmt.Errorf("users: read group names: %w", err)
+	}
+	names := make(map[string]string, len(rows))
+	for _, row := range rows {
+		names[row.GroupID] = row.Name
+	}
+	for _, u := range users {
+		if u.GroupID == nil {
+			continue
+		}
+		if name, ok := names[*u.GroupID]; ok {
+			n := name
+			u.GroupName = &n
+		}
+	}
+	return nil
+}
+
+// ViewerOf tells what the user (the one making a request) may see in the user list: the group of the user and
+// whether the group limits the list to its own members. Only a group that says "tenant" lifts the limit, so a
+// user without a group, or with a group that is gone, sees only themselves. Same tenant as the context.
+func (r *Repository) ViewerOf(ctx context.Context, userID string) (Viewer, error) {
+	tid, ok := tenant.IDFrom(ctx)
+	if !ok {
+		return Viewer{}, core.ErrNoTenant
+	}
+	var row struct {
+		GroupID    *string
+		Visibility *string
+	}
+	res := database.From(ctx, r.db).Table("users u").
+		Select("CASE WHEN g.group_id IS NULL THEN NULL ELSE u.group_id::text END AS group_id, g.user_visibility AS visibility").
+		Joins("LEFT JOIN groups g ON g.group_id = u.group_id AND g.tenant_id = u.tenant_id AND g.deleted_at IS NULL").
+		Where("u.tenant_id = ? AND u.user_id = ? AND u.deleted_at IS NULL", tid, userID).
+		Limit(1).Scan(&row)
+	if res.Error != nil {
+		return Viewer{}, fmt.Errorf("users: read viewer: %w", res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return Viewer{}, core.ErrNotFound
+	}
+	return Viewer{
+		UserID:  userID,
+		GroupID: row.GroupID,
+		Limited: row.Visibility == nil || *row.Visibility != visibilityTenant,
+	}, nil
 }

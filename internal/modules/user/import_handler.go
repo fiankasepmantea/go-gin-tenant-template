@@ -32,6 +32,10 @@ func (h *Handler) importTemplate(c *gin.Context) {
 
 // importUsers creates the users of an uploaded .xlsx file.
 func (h *Handler) importUsers(c *gin.Context) {
+	if err := h.svc.CanImport(c.Request.Context(), h.actor(c)); err != nil {
+		h.fail(c, err)
+		return
+	}
 	dry, err := parseDryRun(c.Query("dry_run"), c.PostForm("dry_run"))
 	if err != nil {
 		response.Fail(c, importProblem("dry_run", "format", "dry_run must be true or false."))

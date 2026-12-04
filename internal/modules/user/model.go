@@ -11,11 +11,13 @@ import (
 )
 
 type User struct {
-	ID           string         `gorm:"column:user_id;primaryKey" json:"user_id"`
-	Unique       int64          `gorm:"column:user_unique;->" json:"user_unique"`
-	TenantID     *string        `gorm:"column:tenant_id" json:"tenant_id"`
-	Level        string         `gorm:"column:level" json:"level"`
-	GroupID      *string        `gorm:"column:group_id" json:"group_id"`
+	ID       string  `gorm:"column:user_id;primaryKey" json:"user_id"`
+	Unique   int64   `gorm:"column:user_unique;->" json:"user_unique"`
+	TenantID *string `gorm:"column:tenant_id" json:"tenant_id"`
+	Level    string  `gorm:"column:level" json:"level"`
+	GroupID  *string `gorm:"column:group_id" json:"group_id"`
+	// GroupName is filled by the repository when users are read (nil: no group). It is not a column.
+	GroupName    *string        `gorm:"-" json:"group_name"`
 	Username     string         `gorm:"column:username" json:"username"`
 	Email        string         `gorm:"column:email" json:"email"`
 	Name         string         `gorm:"column:name" json:"name"`

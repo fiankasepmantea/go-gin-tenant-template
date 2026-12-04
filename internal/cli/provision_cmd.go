@@ -319,19 +319,19 @@ func newUserCmd() *cobra.Command {
 func newGroupCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "group", Short: "Manage groups (roles) and their permissions"}
 
-	var tenantCode, name, description string
+	var tenantCode, name, description, visibility string
 	create := &cobra.Command{
 		Use:     "create",
 		Short:   "Create a group in a tenant (it starts without permissions)",
 		Args:    cobra.NoArgs,
-		Example: "  tenantctl group create --tenant acme --name admin --description \"Full access\"",
+		Example: "  tenantctl group create --tenant acme --name admin --description \"Full access\"\n  tenantctl group create --tenant acme --name kasir --visibility group",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			p, closeFn, err := openProvisioner()
 			if err != nil {
 				return err
 			}
 			defer closeFn()
-			g, err := p.CreateGroup(context.Background(), tenantCode, name, description)
+			g, err := p.CreateGroupWith(context.Background(), tenantCode, name, description, visibility)
 			if err != nil {
 				return err
 			}
@@ -342,6 +342,7 @@ func newGroupCmd() *cobra.Command {
 	create.Flags().StringVar(&tenantCode, "tenant", "", "tenant code (required)")
 	create.Flags().StringVar(&name, "name", "", "group name (required)")
 	create.Flags().StringVar(&description, "description", "", "what the group is for")
+	create.Flags().StringVar(&visibility, "visibility", "tenant", "users the members see: tenant (all users of the tenant) or group (only their own group)")
 	_ = create.MarkFlagRequired("tenant")
 	_ = create.MarkFlagRequired("name")
 
@@ -376,7 +377,33 @@ func newGroupCmd() *cobra.Command {
 	_ = grant.MarkFlagRequired("tenant")
 	_ = grant.MarkFlagRequired("group")
 
-	cmd.AddCommand(create, grant)
+	var vTenant, vGroup, vValue string
+	setVisibility := &cobra.Command{
+		Use:     "set-visibility",
+		Short:   "Change which users the members of a group see in the user list",
+		Args:    cobra.NoArgs,
+		Example: "  tenantctl group set-visibility --tenant acme --group kasir --visibility group",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			p, closeFn, err := openProvisioner()
+			if err != nil {
+				return err
+			}
+			defer closeFn()
+			if err := p.SetGroupVisibility(context.Background(), vTenant, vGroup, vValue); err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "group %s: user visibility is now %s\n", vGroup, vValue)
+			return nil
+		},
+	}
+	setVisibility.Flags().StringVar(&vTenant, "tenant", "", "tenant code (required)")
+	setVisibility.Flags().StringVar(&vGroup, "group", "", "group name (required)")
+	setVisibility.Flags().StringVar(&vValue, "visibility", "", "tenant or group (required)")
+	for _, f := range []string{"tenant", "group", "visibility"} {
+		_ = setVisibility.MarkFlagRequired(f)
+	}
+
+	cmd.AddCommand(create, grant, setVisibility)
 	return cmd
 }
 

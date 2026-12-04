@@ -182,3 +182,85 @@ func mustJSON(t *testing.T, raw []byte, dst any) {
 		t.Fatalf("%v: %s", err, raw)
 	}
 }
+
+// A member of a group with user_visibility "group" sees only the users of the own group; users of another
+// tenant never show up, even in a group with the same name. Everyone sees group_name.
+func TestUsersAPI_GroupVisibility(t *testing.T) {
+	e, admin := userAdmin(t)
+	ctx := context.Background()
+	const base = "/api/v1/users"
+	read := []string{"GET /api/v1/users", "GET /api/v1/users/:id", "PATCH /api/v1/users/:id"}
+
+	for _, tenantCode := range []string{"tokoa", "tokob"} {
+		if _, err := e.prov.CreateGroupWith(ctx, tenantCode, "kasir", "", "group"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.prov.GrantEndpoints(ctx, tenantCode, "kasir", false, read); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, u := range []struct{ tenant, name string }{{"tokoa", "kasir1"}, {"tokoa", "kasir2"}, {"tokob", "kasir3"}} {
+		if _, err := e.prov.CreateTenantUser(ctx, u.tenant, u.name, u.name+"@x.test", u.name, "password-of-"+u.name+"-aa"); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.prov.SetUserGroup(ctx, u.tenant, u.name, "kasir"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	settle()
+
+	// the administrator (group "admin", visibility tenant) sees everyone, with the group name
+	res := call(t, e.r, http.MethodGet, base, admin, "")
+	if res.Status != 200 || !strings.Contains(res.Raw, `"group_name":"kasir"`) || !strings.Contains(res.Raw, `"group_name":"admin"`) {
+		t.Fatalf("admin list: %d %s", res.Status, res.Raw)
+	}
+	names := map[string]string{}
+	for _, u := range page2(t, res) {
+		names[u.Username] = u.ID
+	}
+	for _, want := range []string{"alice", "kasir1", "kasir2"} {
+		if names[want] == "" {
+			t.Fatalf("admin does not see %s: %s", want, res.Raw)
+		}
+	}
+
+	// kasir1 sees kasir1 and kasir2, not alice and not kasir3 of the other tenant
+	kasir := login(t, e.r, "/api/v1/auth/login", "tokoa", "kasir1", "password-of-kasir1-aa")
+	res = call(t, e.r, http.MethodGet, base, kasir, "")
+	if res.Status != 200 {
+		t.Fatalf("kasir list: %d %s", res.Status, res.Raw)
+	}
+	got := map[string]bool{}
+	for _, u := range page2(t, res) {
+		got[u.Username] = true
+	}
+	if len(got) != 2 || !got["kasir1"] || !got["kasir2"] {
+		t.Fatalf("kasir sees %v: %s", got, res.Raw)
+	}
+	// a filter of the client cannot widen the list
+	res = call(t, e.r, http.MethodGet, base+"?username=alice", kasir, "")
+	if res.Status != 200 || strings.Contains(res.Raw, `"alice"`) {
+		t.Fatalf("kasir filters for alice: %d %s", res.Status, res.Raw)
+	}
+
+	// by id: a mate yes, the administrator no (404, as if it did not exist), and no editing outside the group
+	if res := call(t, e.r, http.MethodGet, base+"/"+names["kasir2"], kasir, ""); res.Status != 200 {
+		t.Fatalf("get mate: %d %s", res.Status, res.Raw)
+	}
+	if res := call(t, e.r, http.MethodGet, base+"/"+names["alice"], kasir, ""); res.Status != 404 {
+		t.Fatalf("get admin: %d %s", res.Status, res.Raw)
+	}
+	if res := call(t, e.r, http.MethodPatch, base+"/"+names["alice"], kasir, `{"name":"x"}`); res.Status != 404 {
+		t.Fatalf("patch admin: %d %s", res.Status, res.Raw)
+	}
+	if res := call(t, e.r, http.MethodPatch, base+"/"+names["kasir2"], kasir, `{"group_id":""}`); res.Status != 403 {
+		t.Fatalf("take a mate out of the group: %d %s", res.Status, res.Raw)
+	}
+
+	// the other tenant: kasir3 sees only kasir3
+	other := login(t, e.r, "/api/v1/auth/login", "tokob", "kasir3", "password-of-kasir3-aa")
+	res = call(t, e.r, http.MethodGet, base, other, "")
+	if us := page2(t, res); res.Status != 200 || len(us) != 1 || us[0].Username != "kasir3" {
+		t.Fatalf("other tenant list: %d %s", res.Status, res.Raw)
+	}
+}

@@ -154,7 +154,7 @@ printf '%s\n' "$PW" | tenantctl user create --tenant budi --username owner --ema
 |---|---|
 | `make migrate-dev` | Global: once for every tenant in the shared database (and every dedicated one) |
 | `make sync-endpoints` | Global |
-| `group create`, `group grant`, `user create`, `user set-group` | Per tenant (`--tenant`) |
+| `group create`, `group grant`, `group set-visibility`, `user create`, `user set-group` | Per tenant (`--tenant`) |
 | `admin create` | Platform level, no `--tenant` |
 | `tenant export`, `tenant delete` | Per tenant (`--code`) |
 
@@ -162,6 +162,6 @@ A group named `admin` in tenant `acme` and one in tenant `budi` are different ro
 
 ### Command overview
 
-`tenant create|export|delete`, `group create|grant`, `user create|set-group`, `admin create`, `endpoint sync [--prune]`,
+`tenant create|export|delete`, `group create|grant|set-visibility`, `user create|set-group`, `admin create`, `endpoint sync [--prune]`,
 `migrate up|status|baseline [--ref R | --all]`, `make:module`, `make:migration`, `keygen`, `version`.
 Passwords are read from stdin (`--password-stdin`), never from a flag.

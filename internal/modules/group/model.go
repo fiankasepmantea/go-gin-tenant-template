@@ -7,15 +7,23 @@ import (
 	"gorm.io/gorm"
 )
 
+// What a member of a group sees in the user list (Group.UserVisibility).
+const (
+	VisibilityTenant = "tenant" // every user of the tenant
+	VisibilityGroup  = "group"  // only the users of the same group
+)
+
 type Group struct {
-	ID          string         `gorm:"column:group_id;primaryKey" json:"group_id"`
-	Unique      int64          `gorm:"column:group_unique;->" json:"group_unique"`
-	TenantID    string         `gorm:"column:tenant_id" json:"tenant_id"`
-	Name        string         `gorm:"column:name" json:"name"`
-	Description string         `gorm:"column:description" json:"description"`
-	CreatedAt   time.Time      `gorm:"column:created_at" json:"created_at"`
-	UpdatedAt   time.Time      `gorm:"column:updated_at" json:"updated_at"`
-	DeletedAt   gorm.DeletedAt `gorm:"column:deleted_at;index" json:"-"`
+	ID          string `gorm:"column:group_id;primaryKey" json:"group_id"`
+	Unique      int64  `gorm:"column:group_unique;->" json:"group_unique"`
+	TenantID    string `gorm:"column:tenant_id" json:"tenant_id"`
+	Name        string `gorm:"column:name" json:"name"`
+	Description string `gorm:"column:description" json:"description"`
+	// UserVisibility is VisibilityTenant or VisibilityGroup. The default tag keeps a Group built without it valid.
+	UserVisibility string         `gorm:"column:user_visibility;default:tenant" json:"user_visibility"`
+	CreatedAt      time.Time      `gorm:"column:created_at" json:"created_at"`
+	UpdatedAt      time.Time      `gorm:"column:updated_at" json:"updated_at"`
+	DeletedAt      gorm.DeletedAt `gorm:"column:deleted_at;index" json:"-"`
 }
 
 func (*Group) TableName() string       { return "groups" }

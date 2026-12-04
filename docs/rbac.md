@@ -85,6 +85,15 @@ printf '%s\n' "$PW" | tenantctl user create --tenant acme --username admin --ema
 routes, run `endpoint sync` and `group grant` again (grants are only added, never removed, by the CLI).
 To grant one endpoint: `--endpoint "GET /api/v1/groups"` (repeatable; the route pattern, not a URL).
 
+### Which users a group sees
+
+Permissions say what a group may call; `groups.user_visibility` says which users it sees in `/users`:
+`tenant` (default, every user of the tenant) or `group` (only the users of the own group). Set it when creating the
+group (`group create --visibility group`, or `user_visibility` in `POST /groups`) or later
+(`tenantctl group set-visibility --tenant acme --group kasir --visibility group`, or `PATCH /groups/:id`).
+A group that is also allowed to edit groups can change its own setting, so give `PATCH /groups/:id` only to administrators.
+It never reaches across tenants: that is RLS and the tenant filter, and they come first. See `docs/users-api.md`.
+
 ## Managing permissions through the API
 
 These endpoints are protected by RBAC like everything else (the caller needs the permission to manage permissions):

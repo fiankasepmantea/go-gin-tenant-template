@@ -100,7 +100,7 @@ func (h *Handler) list(c *gin.Context) {
 		response.Fail(c, err)
 		return
 	}
-	page, err := h.svc.List(c.Request.Context(), params)
+	page, err := h.svc.ListVisible(c.Request.Context(), h.actor(c), params)
 	if err != nil {
 		h.fail(c, err)
 		return
@@ -113,7 +113,7 @@ func (h *Handler) get(c *gin.Context) {
 	if !ok {
 		return
 	}
-	u, err := h.svc.GetByID(c.Request.Context(), id)
+	u, err := h.svc.GetVisible(c.Request.Context(), h.actor(c), id)
 	if err != nil {
 		h.fail(c, err)
 		return
@@ -126,10 +126,16 @@ func (h *Handler) create(c *gin.Context) {
 	if !request.BindJSON(c, &in, 0) {
 		return
 	}
-	u, err := h.svc.Create(c.Request.Context(), CreateInput(in))
+	ctx := c.Request.Context()
+	u, err := h.svc.CreateAs(ctx, h.actor(c), CreateInput(in))
 	if err != nil {
 		h.fail(c, err)
 		return
+	}
+	if u.GroupID != nil { // the response carries group_name, like the list
+		if full, err := h.svc.GetByID(ctx, u.ID); err == nil {
+			u = full
+		}
 	}
 	response.Created(c, u)
 }
@@ -172,7 +178,7 @@ func (h *Handler) setPassword(c *gin.Context) {
 	if !request.BindJSON(c, &in, 0) {
 		return
 	}
-	if err := h.svc.SetPassword(c.Request.Context(), id, in.Password); err != nil {
+	if err := h.svc.SetPasswordAs(c.Request.Context(), h.actor(c), id, in.Password); err != nil {
 		h.fail(c, err)
 		return
 	}
@@ -192,6 +198,8 @@ func (h *Handler) fail(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, ErrOwnAccount):
 		response.Abort(c, response.CodeForbidden, "You cannot deactivate or delete your own account.")
+	case errors.Is(err, ErrOutsideGroup):
+		response.Abort(c, response.CodeForbidden, "You can only manage users of your own group.")
 	case errors.Is(err, ErrWeakPassword):
 		rule, msg := "min", "The password is too short."
 		if errors.Is(err, password.ErrTooLong) {
