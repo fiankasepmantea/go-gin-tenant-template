@@ -154,7 +154,7 @@ printf '%s\n' "$PW" | tenantctl user create --tenant budi --username owner --ema
 |---|---|
 | `make migrate-dev` | Global: once for every tenant in the shared database (and every dedicated one) |
 | `make sync-endpoints` | Global |
-| `group create`, `group grant`, `group set-visibility`, `user create`, `user set-group` | Per tenant (`--tenant`) |
+| `group create`, `group grant`, `group set-visibility`, `user create`, `user set-group`, `user set-rank` | Per tenant (`--tenant`) |
 | `admin create` | Platform level, no `--tenant` |
 | `tenant export`, `tenant delete` | Per tenant (`--code`) |
 

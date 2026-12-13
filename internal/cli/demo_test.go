@@ -32,10 +32,26 @@ func TestDemoPlan(t *testing.T) {
 			if len(u.Username) < 3 {
 				t.Errorf("username %q is too short", u.Username)
 			}
+			if u.Rank < 0 || u.Rank > 1000 {
+				t.Errorf("%s: rank %d is out of range", u.Username, u.Rank)
+			}
 			if _, ok := groups[u.Group]; !ok {
 				t.Errorf("%s: user %s is in unknown group %q", tn.Code, u.Username, u.Group)
 			}
 		}
+	}
+	// The hierarchy demo: the manager ranks above every staff member of the same group.
+	manager, staff := -1, 1<<30
+	for _, u := range plan[0].Users {
+		switch {
+		case u.Username == "budi":
+			manager = u.Rank
+		case u.Group == "finansial" && u.Rank < staff:
+			staff = u.Rank
+		}
+	}
+	if manager <= staff {
+		t.Errorf("budi (rank %d) must rank above his staff (lowest %d)", manager, staff)
 	}
 	// The point of the demo: the same group name in two tenants, both limited to the own group.
 	if plan[0].Groups[2].Name != "kasir" || plan[1].Groups[0].Name != "kasir" ||

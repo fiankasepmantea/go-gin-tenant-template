@@ -81,6 +81,7 @@ func TestProvisionCommandsRequireFlags(t *testing.T) {
 		{"group", "create", "--tenant", "acme"},
 		{"group", "grant", "--tenant", "acme"},
 		{"user", "set-group", "--tenant", "acme", "--username", "u"},
+		{"user", "set-rank", "--tenant", "acme", "--username", "u"},
 		{"group", "set-visibility", "--tenant", "acme", "--group", "kasir"},
 		{"demo", "seed"}, // no --password-stdin
 	} {

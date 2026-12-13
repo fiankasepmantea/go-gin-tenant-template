@@ -86,10 +86,12 @@ func (r *Repository[T, P]) GetByID(ctx context.Context, id string) (P, error) {
 	return e, nil
 }
 
-// Filter is an equality condition on one column. All filters of a query are combined with AND.
+// Filter is a condition on one column: equality, or "at most" when AtMost is set. All filters of a query are
+// combined with AND. The HTTP layer only builds equality filters; AtMost is for code that limits a list.
 type Filter struct {
 	Column string
 	Value  any
+	AtMost bool
 }
 
 // Sort orders the result by one column.
@@ -151,7 +153,12 @@ func scope(conn *gorm.DB, table string, p ListParams) (*gorm.DB, error) {
 		if err := checkColumn(f.Column); err != nil {
 			return nil, err
 		}
-		conn = conn.Where(clause.Eq{Column: clause.Column{Table: table, Name: f.Column}, Value: f.Value})
+		col := clause.Column{Table: table, Name: f.Column}
+		if f.AtMost {
+			conn = conn.Where(clause.Lte{Column: col, Value: f.Value})
+		} else {
+			conn = conn.Where(clause.Eq{Column: col, Value: f.Value})
+		}
 	}
 	if !p.CreatedFrom.IsZero() {
 		conn = conn.Where(table+".created_at >= ?", p.CreatedFrom)

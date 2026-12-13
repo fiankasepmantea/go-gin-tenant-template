@@ -232,10 +232,11 @@ func (r *Repository) ViewerOf(ctx context.Context, userID string) (Viewer, error
 	}
 	var row struct {
 		GroupID    *string
+		GroupRank  int
 		Visibility *string
 	}
 	res := database.From(ctx, r.db).Table("users u").
-		Select("CASE WHEN g.group_id IS NULL THEN NULL ELSE u.group_id::text END AS group_id, g.user_visibility AS visibility").
+		Select("CASE WHEN g.group_id IS NULL THEN NULL ELSE u.group_id::text END AS group_id, u.group_rank AS group_rank, g.user_visibility AS visibility").
 		Joins("LEFT JOIN groups g ON g.group_id = u.group_id AND g.tenant_id = u.tenant_id AND g.deleted_at IS NULL").
 		Where("u.tenant_id = ? AND u.user_id = ? AND u.deleted_at IS NULL", tid, userID).
 		Limit(1).Scan(&row)
@@ -248,6 +249,7 @@ func (r *Repository) ViewerOf(ctx context.Context, userID string) (Viewer, error
 	return Viewer{
 		UserID:  userID,
 		GroupID: row.GroupID,
+		Rank:    row.GroupRank,
 		Limited: row.Visibility == nil || *row.Visibility != visibilityTenant,
 	}, nil
 }

@@ -375,6 +375,28 @@ func (p *Provisioner) SetGroupVisibility(ctx context.Context, tenantCode, groupN
 	})
 }
 
+// SetUserRank sets the rank of a user inside the group (0-1000). In a group whose user_visibility is "group", a
+// user sees the users of the group with a lower or equal rank.
+func (p *Provisioner) SetUserRank(ctx context.Context, tenantCode, username string, rank int) error {
+	if rank < 0 || rank > 1000 {
+		return errors.New("rank must be between 0 and 1000")
+	}
+	ctx, err := p.tenantByCode(ctx, tenantCode)
+	if err != nil {
+		return err
+	}
+	return p.tx(ctx, auth.LevelTenant, func(ctx context.Context) error {
+		u, err := p.users.FindByUsername(ctx, username)
+		if errors.Is(err, core.ErrNotFound) {
+			return fmt.Errorf("user %q does not exist in this tenant", username)
+		}
+		if err != nil {
+			return err
+		}
+		return p.users.Update(ctx, u.ID, map[string]any{"group_rank": rank})
+	})
+}
+
 // SetUserGroup puts a user of the tenant into a group of the same tenant.
 func (p *Provisioner) SetUserGroup(ctx context.Context, tenantCode, username, groupName string) error {
 	ctx, err := p.tenantByCode(ctx, tenantCode)

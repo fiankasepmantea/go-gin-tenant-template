@@ -91,6 +91,9 @@ Permissions say what a group may call; `groups.user_visibility` says which users
 `tenant` (default, every user of the tenant) or `group` (only the users of the own group). Set it when creating the
 group (`group create --visibility group`, or `user_visibility` in `POST /groups`) or later
 (`tenantctl group set-visibility --tenant acme --group kasir --visibility group`, or `PATCH /groups/:id`).
+Inside a `group` group the rank of the user (`users.group_rank`, `PATCH /users/:id` or
+`tenantctl user set-rank --tenant acme --username budi --rank 10`) adds a hierarchy: users see the users of the group
+of lower or equal rank, so a manager sees the staff and the staff does not see the manager.
 A group that is also allowed to edit groups can change its own setting, so give `PATCH /groups/:id` only to administrators.
 It never reaches across tenants: that is RLS and the tenant filter, and they come first. See `docs/users-api.md`.
 

@@ -23,6 +23,13 @@ created with the CLI (`tenantctl user create`).
   it did not exist) on get, patch, delete and password; cannot move a user to another group or out of the group (403);
   creates users only in the own group (a `group_id` of another group is 403, none means the own group); and cannot
   import (403). A `group_id` filter in the list cannot widen the list. A user without a group sees only themselves.
+- **Hierarchy inside a group**: a user has `group_rank` (0-1000, default 0). In a group with `user_visibility` `group`,
+  a user sees the users of their group whose rank is lower or equal to their own: a manager (rank 10) sees the staff
+  (rank 1), the staff does not see the manager, and equal ranks see each other. Everyone starts at 0, so nothing
+  changes until ranks are set. The rule is the same as above for everything else: a user above your rank is 404 on get,
+  patch, delete and password. Nobody can give a rank above their own (403), so a user cannot lift themselves or a
+  colleague. An administrator whose group shows the whole tenant has no such limit. With `tenant` visibility the rank
+  has no effect.
 - `group_name` is the name of the group of the user (`null`: no group). It is read for the tenant in the context only.
 - **Passwords** are never returned. A new password must pass the same policy as a password change (at least 10 and
   at most 1024 characters) and is hashed with argon2id.

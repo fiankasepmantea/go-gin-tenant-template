@@ -312,7 +312,34 @@ func newUserCmd() *cobra.Command {
 		_ = setGroupCmd.MarkFlagRequired(f)
 	}
 
-	cmd.AddCommand(create, setGroupCmd)
+	var rankTenant, rankUser string
+	var rank int
+	setRank := &cobra.Command{
+		Use:     "set-rank",
+		Short:   "Set the rank of a user in the group (0-1000): users see the users of the group of lower or equal rank",
+		Args:    cobra.NoArgs,
+		Example: "  tenantctl user set-rank --tenant acme --username budi --rank 10",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			p, closeFn, err := openProvisioner()
+			if err != nil {
+				return err
+			}
+			defer closeFn()
+			if err := p.SetUserRank(context.Background(), rankTenant, rankUser, rank); err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "user %s now has rank %d\n", rankUser, rank)
+			return nil
+		},
+	}
+	setRank.Flags().StringVar(&rankTenant, "tenant", "", "tenant code (required)")
+	setRank.Flags().StringVar(&rankUser, "username", "", "login name (required)")
+	setRank.Flags().IntVar(&rank, "rank", 0, "rank in the group, 0-1000 (required)")
+	for _, f := range []string{"tenant", "username", "rank"} {
+		_ = setRank.MarkFlagRequired(f)
+	}
+
+	cmd.AddCommand(create, setGroupCmd, setRank)
 	return cmd
 }
 

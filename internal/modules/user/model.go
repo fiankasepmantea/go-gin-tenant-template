@@ -16,6 +16,9 @@ type User struct {
 	TenantID *string `gorm:"column:tenant_id" json:"tenant_id"`
 	Level    string  `gorm:"column:level" json:"level"`
 	GroupID  *string `gorm:"column:group_id" json:"group_id"`
+	// GroupRank is the rank in the group, 0-1000. In a group whose members see only their own group, a user sees
+	// the users of lower or equal rank.
+	GroupRank int `gorm:"column:group_rank" json:"group_rank"`
 	// GroupName is filled by the repository when users are read (nil: no group). It is not a column.
 	GroupName    *string        `gorm:"-" json:"group_name"`
 	Username     string         `gorm:"column:username" json:"username"`

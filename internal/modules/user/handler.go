@@ -14,19 +14,21 @@ import (
 )
 
 type createInput struct {
-	Username string  `json:"username" binding:"required,min=3,max=64"`
-	Email    string  `json:"email" binding:"required,email,max=254"`
-	Name     string  `json:"name" binding:"required,max=100"`
-	Password string  `json:"password" binding:"required"`
-	GroupID  *string `json:"group_id" binding:"omitempty,uuid"`
-	IsActive *bool   `json:"is_active"` // default true
+	Username  string  `json:"username" binding:"required,min=3,max=64"`
+	Email     string  `json:"email" binding:"required,email,max=254"`
+	Name      string  `json:"name" binding:"required,max=100"`
+	Password  string  `json:"password" binding:"required"`
+	GroupID   *string `json:"group_id" binding:"omitempty,uuid"`
+	GroupRank *int    `json:"group_rank" binding:"omitempty,min=0,max=1000"` // default 0
+	IsActive  *bool   `json:"is_active"`                                     // default true
 }
 
 type updateInput struct { // pointers: nil means "not sent"
-	Email    *string `json:"email" binding:"omitempty,email,max=254"`
-	Name     *string `json:"name" binding:"omitempty,min=1,max=100"`
-	GroupID  *string `json:"group_id" binding:"omitempty,uuid|eq="` // "" removes the user from the group
-	IsActive *bool   `json:"is_active"`
+	Email     *string `json:"email" binding:"omitempty,email,max=254"`
+	Name      *string `json:"name" binding:"omitempty,min=1,max=100"`
+	GroupID   *string `json:"group_id" binding:"omitempty,uuid|eq="` // "" removes the user from the group
+	GroupRank *int    `json:"group_rank" binding:"omitempty,min=0,max=1000"`
+	IsActive  *bool   `json:"is_active"`
 }
 
 type passwordInput struct {
@@ -85,7 +87,7 @@ func (h *Handler) Document(d *openapi.Doc) {
 	d.Add(openapi.Op{Method: "GET", Path: h.base, Summary: "List users of the tenant", Tag: tag, Result: u, Kind: openapi.List, Query: q})
 	d.Add(openapi.Op{Method: "GET", Path: h.base + "/:id", Summary: "Get a user", Tag: tag, Result: u})
 	d.Add(openapi.Op{Method: "POST", Path: h.base, Summary: "Create a user in the tenant", Tag: tag, Body: createInput{}, Result: u, Status: 201})
-	d.Add(openapi.Op{Method: "PATCH", Path: h.base + "/:id", Summary: "Change a user (send only what changes; group_id \"\" removes the group). Deactivating ends the sessions", Tag: tag, Body: updateInput{}, Result: u})
+	d.Add(openapi.Op{Method: "PATCH", Path: h.base + "/:id", Summary: "Change a user (send only what changes; group_id \"\" removes the group; group_rank is 0-1000). Deactivating ends the sessions", Tag: tag, Body: updateInput{}, Result: u})
 	d.Add(openapi.Op{Method: "DELETE", Path: h.base + "/:id", Summary: "Delete a user and end the sessions", Tag: tag, Kind: openapi.Message})
 	d.Add(openapi.Op{Method: "GET", Path: h.base + "/import/template", Summary: "Download the .xlsx template for importing users", Tag: tag, Binary: true})
 	d.Add(openapi.Op{Method: "POST", Path: h.base + "/import", Tag: tag, Result: ImportResult{}, Status: 200,
@@ -200,6 +202,8 @@ func (h *Handler) fail(c *gin.Context, err error) {
 		response.Abort(c, response.CodeForbidden, "You cannot deactivate or delete your own account.")
 	case errors.Is(err, ErrOutsideGroup):
 		response.Abort(c, response.CodeForbidden, "You can only manage users of your own group.")
+	case errors.Is(err, ErrAboveRank):
+		response.Abort(c, response.CodeForbidden, "You cannot give a rank above your own.")
 	case errors.Is(err, ErrWeakPassword):
 		rule, msg := "min", "The password is too short."
 		if errors.Is(err, password.ErrTooLong) {

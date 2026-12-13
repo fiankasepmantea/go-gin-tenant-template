@@ -34,6 +34,8 @@ Semua pengguna memakai password yang Anda ketik.
 | `demo` | `admin` | admin | semua pengguna `demo` | semuanya |
 | `demo` | `supervisor` | supervisor | hanya grup supervisor | lihat, baca, tambah, ubah pengguna |
 | `demo` | `kasir`, `kasir2` | kasir | hanya grup kasir | lihat dan baca pengguna |
+| `demo` | `budi` (level 10) | finansial | seluruh grup finansial | lihat, baca, ubah pengguna |
+| `demo` | `dedi`, `agus`, `deni` (level 1) | finansial | satu sama lain, tidak `budi` | lihat, baca, ubah pengguna |
 | `demo-b` | `outsider` | kasir | hanya `outsider` | lihat dan baca pengguna |
 
 `demo-b` sengaja punya grup bernama sama (`kasir`): ini menunjukkan bahwa nama grup tidak pernah melintasi tenant.
@@ -46,7 +48,11 @@ Semua pengguna memakai password yang Anda ketik.
    meminta mereka lewat id menghasilkan 404. Tab Groups hilang karena grup ini tidak punya izin membaca grup.
 3. **Login sebagai `outsider`** (tenant `demo-b`). Hanya `outsider` yang tampil. Kasir milik `demo` tidak terlihat
    walaupun nama grupnya sama: tenant diambil dari token, dan database menegakkannya lagi (RLS).
-4. **Ubah aturan secara langsung.** Sebagai `admin`, buka grup `kasir` lalu ubah "Pengguna yang dapat dilihat grup
+4. **Tunjukkan hierarkinya.** Login sebagai `budi` (atasan grup finansial): daftar menampilkan `budi`, `dedi`, `agus`, dan
+   `deni`. Login sebagai `dedi`: hanya `dedi`, `agus`, dan `deni`. `budi` tidak ada di daftar, memintanya lewat id
+   menghasilkan 404, dan `dedi` tidak bisa memberi level di atas levelnya sendiri. Level adalah angka per pengguna
+   (0-1000), diatur di form pengguna atau dengan `tenantctl user set-rank --tenant demo --username dedi --rank 1`.
+5. **Ubah aturan secara langsung.** Sebagai `admin`, buka grup `kasir` lalu ubah "Pengguna yang dapat dilihat grup
    ini" menjadi "Semua pengguna tenant". Login sebagai `kasir` lagi: sekarang semua pengguna `demo` tampil (tidak
    pernah `demo-b`). Kembalikan ke "Hanya pengguna di grup yang sama". Dari terminal:
 
@@ -55,7 +61,7 @@ go run ./cmd/cli group set-visibility --tenant demo --group kasir --visibility t
 go run ./cmd/cli group set-visibility --tenant demo --group kasir --visibility group
 ```
 
-5. **Tunjukkan API-nya** (Postman atau curl). Login adalah panggilan biasa dengan kode tenant di header:
+6. **Tunjukkan API-nya** (Postman atau curl). Login adalah panggilan biasa dengan kode tenant di header:
 
 ```bash
 curl -s -X POST http://localhost:8080/api/v1/auth/login -H 'Content-Type: application/json' \

@@ -167,10 +167,13 @@ func TestService_ListVisible(t *testing.T) {
 		want   []core.Filter
 	}{
 		{"not limited: filters untouched", Viewer{UserID: "me"}, []core.Filter{{Column: "name", Value: "a"}}, []core.Filter{{Column: "name", Value: "a"}}},
-		{"limited: own group added", Viewer{UserID: "me", GroupID: strp("g1"), Limited: true}, nil, []core.Filter{{Column: "group_id", Value: "g1"}}},
+		{"limited: own group added", Viewer{UserID: "me", GroupID: strp("g1"), Limited: true}, nil,
+			[]core.Filter{{Column: "group_id", Value: "g1"}, {Column: "group_rank", Value: 0, AtMost: true}}},
+		{"limited: a manager sees up to the own rank", Viewer{UserID: "me", GroupID: strp("g1"), Rank: 10, Limited: true}, nil,
+			[]core.Filter{{Column: "group_id", Value: "g1"}, {Column: "group_rank", Value: 10, AtMost: true}}},
 		{"limited: a group_id of the client is replaced", Viewer{UserID: "me", GroupID: strp("g1"), Limited: true},
 			[]core.Filter{{Column: "group_id", Value: "g2"}, {Column: "name", Value: "a"}},
-			[]core.Filter{{Column: "name", Value: "a"}, {Column: "group_id", Value: "g1"}}},
+			[]core.Filter{{Column: "name", Value: "a"}, {Column: "group_id", Value: "g1"}, {Column: "group_rank", Value: 0, AtMost: true}}},
 		{"limited without a group: only me", Viewer{UserID: "me", Limited: true}, []core.Filter{{Column: "user_id", Value: "other"}},
 			[]core.Filter{{Column: "user_id", Value: "me"}}},
 	}
@@ -305,4 +308,83 @@ func TestService_UnlimitedViewerSeesEveryone(t *testing.T) {
 	if err := s.CanImport(ctx, "admin"); err != nil {
 		t.Errorf("import: %v", err)
 	}
+}
+
+// A manager sees the staff of the group, the staff does not see the manager, equal ranks see each other.
+func TestService_Hierarchy(t *testing.T) {
+	ctx := context.Background()
+	fin := strp("fin")
+	setup := func(viewer Viewer) *Service {
+		s, st, _ := newSvc()
+		st.viewer = viewer
+		st.users = map[string]*User{
+			"budi": {ID: "budi", GroupID: fin, GroupRank: 10},
+			"dedi": {ID: "dedi", GroupID: fin, GroupRank: 1},
+			"agus": {ID: "agus", GroupID: fin, GroupRank: 1},
+		}
+		return s
+	}
+	manager := Viewer{UserID: "budi", GroupID: fin, Rank: 10, Limited: true}
+	staff := Viewer{UserID: "dedi", GroupID: fin, Rank: 1, Limited: true}
+
+	tests := []struct {
+		name   string
+		viewer Viewer
+		target string
+		want   error // nil: visible
+	}{
+		{"manager sees staff", manager, "dedi", nil},
+		{"manager sees themselves", manager, "budi", nil},
+		{"staff sees a peer", staff, "agus", nil},
+		{"staff sees themselves", staff, "dedi", nil},
+		{"staff does not see the manager", staff, "budi", core.ErrNotFound},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s := setup(tc.viewer)
+			if _, err := s.GetVisible(ctx, tc.viewer.UserID, tc.target); !errors.Is(err, tc.want) {
+				t.Errorf("get: err = %v, want %v", err, tc.want)
+			}
+			// editing and deleting follow what is visible
+			on := true
+			if _, err := s.Update(ctx, tc.viewer.UserID, tc.target, Changes{IsActive: &on}); !errors.Is(err, tc.want) {
+				t.Errorf("update: err = %v, want %v", err, tc.want)
+			}
+			if tc.target != tc.viewer.UserID {
+				if err := s.SetPasswordAs(ctx, tc.viewer.UserID, tc.target, "a-long-enough-password"); !errors.Is(err, tc.want) {
+					t.Errorf("password: err = %v, want %v", err, tc.want)
+				}
+			}
+		})
+	}
+
+	t.Run("nobody can be given a rank above the own", func(t *testing.T) {
+		s := setup(staff)
+		for _, r := range []int{2, 10, 1000} {
+			if _, err := s.Update(ctx, "dedi", "agus", Changes{GroupRank: &r}); !errors.Is(err, ErrAboveRank) {
+				t.Errorf("update to %d: err = %v, want ErrAboveRank", r, err)
+			}
+			if _, err := s.Update(ctx, "dedi", "dedi", Changes{GroupRank: &r}); !errors.Is(err, ErrAboveRank) {
+				t.Errorf("lift self to %d: err = %v, want ErrAboveRank", r, err)
+			}
+			if _, err := s.CreateAs(ctx, "dedi", CreateInput{Username: "new", Password: "a-long-enough-password", GroupRank: &r}); !errors.Is(err, ErrAboveRank) {
+				t.Errorf("create at %d: err = %v, want ErrAboveRank", r, err)
+			}
+		}
+		same := 1
+		if _, err := s.Update(ctx, "dedi", "agus", Changes{GroupRank: &same}); err != nil {
+			t.Errorf("same rank: %v", err)
+		}
+	})
+
+	t.Run("a manager can rank the staff and an administrator any rank", func(t *testing.T) {
+		r := 5
+		if _, err := setup(manager).Update(ctx, "budi", "dedi", Changes{GroupRank: &r}); err != nil {
+			t.Errorf("manager: %v", err)
+		}
+		high := 900
+		if _, err := setup(Viewer{UserID: "admin"}).Update(ctx, "admin", "dedi", Changes{GroupRank: &high}); err != nil {
+			t.Errorf("administrator: %v", err)
+		}
+	})
 }

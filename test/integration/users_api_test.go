@@ -264,3 +264,67 @@ func TestUsersAPI_GroupVisibility(t *testing.T) {
 		t.Fatalf("other tenant list: %d %s", res.Status, res.Raw)
 	}
 }
+
+// Inside a group that sees only itself, a manager sees the staff and the staff does not see the manager.
+func TestUsersAPI_Hierarchy(t *testing.T) {
+	e, admin := userAdmin(t)
+	ctx := context.Background()
+	const base = "/api/v1/users"
+
+	if _, err := e.prov.CreateGroupWith(ctx, "tokoa", "finansial", "", "group"); err != nil {
+		t.Fatal(err)
+	}
+	read := []string{"GET /api/v1/users", "GET /api/v1/users/:id", "PATCH /api/v1/users/:id"}
+	if _, err := e.prov.GrantEndpoints(ctx, "tokoa", "finansial", false, read); err != nil {
+		t.Fatal(err)
+	}
+	for name, rank := range map[string]int{"budi": 10, "dedi": 1, "agus": 1} {
+		if _, err := e.prov.CreateTenantUser(ctx, "tokoa", name, name+"@x.test", name, "password-of-"+name+"-aa"); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.prov.SetUserGroup(ctx, "tokoa", name, "finansial"); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.prov.SetUserRank(ctx, "tokoa", name, rank); err != nil {
+			t.Fatal(err)
+		}
+	}
+	settle()
+
+	ids := map[string]string{}
+	for _, u := range page2(t, call(t, e.r, http.MethodGet, base+"?per_page=100", admin, "")) {
+		ids[u.Username] = u.ID
+	}
+	usernames := func(token string) map[string]bool {
+		res := call(t, e.r, http.MethodGet, base, token, "")
+		if res.Status != 200 {
+			t.Fatalf("list: %d %s", res.Status, res.Raw)
+		}
+		out := map[string]bool{}
+		for _, u := range page2(t, res) {
+			out[u.Username] = true
+		}
+		return out
+	}
+
+	budi := login(t, e.r, "/api/v1/auth/login", "tokoa", "budi", "password-of-budi-aa")
+	if got := usernames(budi); len(got) != 3 || !got["budi"] || !got["dedi"] || !got["agus"] {
+		t.Fatalf("manager sees %v", got)
+	}
+	dedi := login(t, e.r, "/api/v1/auth/login", "tokoa", "dedi", "password-of-dedi-aa")
+	if got := usernames(dedi); len(got) != 2 || !got["dedi"] || !got["agus"] || got["budi"] {
+		t.Fatalf("staff sees %v", got)
+	}
+	if res := call(t, e.r, http.MethodGet, base+"/"+ids["budi"], dedi, ""); res.Status != 404 {
+		t.Fatalf("staff gets the manager: %d %s", res.Status, res.Raw)
+	}
+	if res := call(t, e.r, http.MethodPatch, base+"/"+ids["budi"], dedi, `{"name":"x"}`); res.Status != 404 {
+		t.Fatalf("staff edits the manager: %d %s", res.Status, res.Raw)
+	}
+	if res := call(t, e.r, http.MethodPatch, base+"/"+ids["agus"], dedi, `{"group_rank":5}`); res.Status != 403 {
+		t.Fatalf("staff lifts a peer above themselves: %d %s", res.Status, res.Raw)
+	}
+	if res := call(t, e.r, http.MethodGet, base+"/"+ids["dedi"], budi, ""); res.Status != 200 || !strings.Contains(res.Raw, `"group_rank":1`) {
+		t.Fatalf("manager gets staff: %d %s", res.Status, res.Raw)
+	}
+}

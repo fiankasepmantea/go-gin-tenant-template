@@ -34,6 +34,8 @@ All users share the password you typed.
 | `demo` | `admin` | admin | every user of `demo` | everything |
 | `demo` | `supervisor` | supervisor | only the supervisor group | list, read, add and edit users |
 | `demo` | `kasir`, `kasir2` | kasir | only the kasir group | list and read users |
+| `demo` | `budi` (rank 10) | finansial | the whole finansial group | list, read and edit users |
+| `demo` | `dedi`, `agus`, `deni` (rank 1) | finansial | each other, not `budi` | list, read and edit users |
 | `demo-b` | `outsider` | kasir | only `outsider` | list and read users |
 
 `demo-b` has a group with the same name (`kasir`) on purpose: it shows that a group name never crosses tenants.
@@ -46,7 +48,11 @@ All users share the password you typed.
    for them by id gives 404. The Groups tab is gone, because this group has no permission to read groups.
 3. **Login as `outsider`** (tenant `demo-b`). Only `outsider` shows. The kasir users of `demo` are invisible even
    though the group has the same name: the tenant comes from the token, and the database enforces it again (RLS).
-4. **Change a rule live.** As `admin`, open the `kasir` group and set "Users this group can see" to "All users of the
+4. **Show the hierarchy.** Login as `budi` (manager of the finansial group): the list shows `budi`, `dedi`, `agus` and
+   `deni`. Login as `dedi`: only `dedi`, `agus` and `deni`. `budi` is not in the list, asking for him by id gives 404,
+   and `dedi` cannot give anyone a rank above his own. The rank is a number per user (0-1000), set in the user form or with
+   `tenantctl user set-rank --tenant demo --username dedi --rank 1`.
+5. **Change a rule live.** As `admin`, open the `kasir` group and set "Users this group can see" to "All users of the
    tenant". Log in as `kasir` again: now every user of `demo` shows (never `demo-b`). Set it back to "Only users of
    the same group". The same from the terminal:
 
@@ -55,7 +61,7 @@ go run ./cmd/cli group set-visibility --tenant demo --group kasir --visibility t
 go run ./cmd/cli group set-visibility --tenant demo --group kasir --visibility group
 ```
 
-5. **Show the API** (Postman, or curl). The login is a plain call with the tenant code in a header:
+6. **Show the API** (Postman, or curl). The login is a plain call with the tenant code in a header:
 
 ```bash
 curl -s -X POST http://localhost:8080/api/v1/auth/login -H 'Content-Type: application/json' \

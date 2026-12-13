@@ -22,6 +22,9 @@ var (
 	ErrOutsideGroup = errors.New("user: outside your group")
 )
 
+// ErrAboveRank: the user making the request may only give rank up to their own.
+var ErrAboveRank = errors.New("user: rank above your own")
+
 // visibilityTenant is the value of groups.user_visibility that shows every user of the tenant.
 // The other allowed value is "group" (see migration 000014).
 const visibilityTenant = "tenant"
@@ -30,7 +33,8 @@ const visibilityTenant = "tenant"
 type Viewer struct {
 	UserID  string
 	GroupID *string // nil: no group
-	Limited bool    // true: only the users of GroupID (and the viewer) are visible
+	Rank    int     // rank of the viewer in the group
+	Limited bool    // true: only the users of GroupID with a rank up to Rank (and the viewer) are visible
 }
 
 // sees tells whether the viewer may see the user. A viewer always sees themselves.
@@ -38,7 +42,7 @@ func (v Viewer) sees(u *User) bool {
 	if !v.Limited || u.ID == v.UserID {
 		return true
 	}
-	return v.GroupID != nil && u.GroupID != nil && *v.GroupID == *u.GroupID
+	return v.GroupID != nil && u.GroupID != nil && *v.GroupID == *u.GroupID && u.GroupRank <= v.Rank
 }
 
 // sameGroup tells whether the group id of a request ("" meaning no group) is the group the user has now.
@@ -54,12 +58,14 @@ func sameGroup(requested string, current *string) bool {
 func (v Viewer) restrict(in []core.Filter) []core.Filter {
 	out := make([]core.Filter, 0, len(in)+1)
 	for _, f := range in {
-		if f.Column != "group_id" && f.Column != "user_id" {
+		if f.Column != "group_id" && f.Column != "user_id" && f.Column != "group_rank" {
 			out = append(out, f)
 		}
 	}
 	if v.GroupID != nil {
-		return append(out, core.Filter{Column: "group_id", Value: *v.GroupID})
+		return append(out,
+			core.Filter{Column: "group_id", Value: *v.GroupID},
+			core.Filter{Column: "group_rank", Value: v.Rank, AtMost: true})
 	}
 	return append(out, core.Filter{Column: "user_id", Value: v.UserID})
 }
@@ -86,20 +92,22 @@ type Hasher interface {
 
 // CreateInput is what is needed to create a user of the tenant in the context.
 type CreateInput struct {
-	Username string
-	Email    string
-	Name     string
-	Password string
-	GroupID  *string // nil: no group
-	IsActive *bool   // nil: active
+	Username  string
+	Email     string
+	Name      string
+	Password  string
+	GroupID   *string // nil: no group
+	GroupRank *int    // nil: 0
+	IsActive  *bool   // nil: active
 }
 
 // Changes are the fields of a user that can change; nil means "leave as is". GroupID "" removes the group.
 type Changes struct {
-	Email    *string
-	Name     *string
-	GroupID  *string
-	IsActive *bool
+	Email     *string
+	Name      *string
+	GroupID   *string
+	GroupRank *int
+	IsActive  *bool
 }
 
 // Service holds the business rules of the users of a tenant. The handler calls the service, the service calls
@@ -192,6 +200,9 @@ func (s *Service) CreateAs(ctx context.Context, actorID string, in CreateInput) 
 		if v.GroupID == nil || (in.GroupID != nil && *in.GroupID != *v.GroupID) {
 			return nil, ErrOutsideGroup
 		}
+		if in.GroupRank != nil && *in.GroupRank > v.Rank {
+			return nil, ErrAboveRank
+		}
 		in.GroupID = v.GroupID
 	}
 	return s.Create(ctx, in)
@@ -223,6 +234,9 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*User, error) {
 		GroupID:      in.GroupID,
 		IsActive:     in.IsActive == nil || *in.IsActive,
 	}
+	if in.GroupRank != nil {
+		u.GroupRank = *in.GroupRank
+	}
 	if err := s.store.Create(ctx, u); err != nil {
 		return nil, err
 	}
@@ -253,6 +267,10 @@ func (s *Service) Update(ctx context.Context, actorID, id string, ch Changes) (*
 		if ch.GroupID != nil && !sameGroup(*ch.GroupID, target.GroupID) && (v.GroupID == nil || *ch.GroupID != *v.GroupID) {
 			return nil, ErrOutsideGroup
 		}
+		// Nobody can be given a rank above the one the viewer has: that would let a user lift themselves.
+		if ch.GroupRank != nil && *ch.GroupRank > v.Rank {
+			return nil, ErrAboveRank
+		}
 	}
 	fields := map[string]any{}
 	if ch.Email != nil {
@@ -267,6 +285,9 @@ func (s *Service) Update(ctx context.Context, actorID, id string, ch Changes) (*
 		} else {
 			fields["group_id"] = *ch.GroupID
 		}
+	}
+	if ch.GroupRank != nil {
+		fields["group_rank"] = *ch.GroupRank
 	}
 	if ch.IsActive != nil {
 		fields["is_active"] = *ch.IsActive
