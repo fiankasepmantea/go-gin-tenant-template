@@ -339,7 +339,69 @@ func newUserCmd() *cobra.Command {
 		_ = setRank.MarkFlagRequired(f)
 	}
 
-	cmd.AddCommand(create, setGroupCmd, setRank)
+	var unitTenant, unitUser, unitCode string
+	setUnit := &cobra.Command{
+		Use:     "set-unit",
+		Short:   "Put an existing user into a unit (see `tenantctl unit create`)",
+		Args:    cobra.NoArgs,
+		Example: "  tenantctl user set-unit --tenant mabes --username poldajabar --unit-code 123",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			p, closeFn, err := openProvisioner()
+			if err != nil {
+				return err
+			}
+			defer closeFn()
+			if err := p.SetUserUnit(context.Background(), unitTenant, unitUser, unitCode); err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "user %s is now in unit %s\n", unitUser, unitCode)
+			return nil
+		},
+	}
+	setUnit.Flags().StringVar(&unitTenant, "tenant", "", "tenant code (required)")
+	setUnit.Flags().StringVar(&unitUser, "username", "", "login name (required)")
+	setUnit.Flags().StringVar(&unitCode, "unit-code", "", "code of the unit (required)")
+	for _, f := range []string{"tenant", "username", "unit-code"} {
+		_ = setUnit.MarkFlagRequired(f)
+	}
+
+	cmd.AddCommand(create, setGroupCmd, setRank, setUnit)
+	return cmd
+}
+
+func newUnitCmd() *cobra.Command {
+	cmd := &cobra.Command{Use: "unit", Short: "Manage the units (organisation tree) of a tenant"}
+
+	var tenantCode, code, name string
+	create := &cobra.Command{
+		Use:   "create",
+		Short: "Create a unit; its code puts it in the tree",
+		Long: "Create a unit in a tenant. The code is 1 to 30 digits and builds the tree: 123 is below 1, and 12345 is below 123.\n" +
+			"Members of a group whose visibility is \"unit\" see their own unit and every unit below, never above or beside.",
+		Args:    cobra.NoArgs,
+		Example: "  tenantctl unit create --tenant mabes --code 123 --name \"Polda Jabar\"",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			p, closeFn, err := openProvisioner()
+			if err != nil {
+				return err
+			}
+			defer closeFn()
+			u, err := p.CreateUnit(context.Background(), tenantCode, code, name)
+			if err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "unit created: tenant=%s code=%s name=%s id=%s\n", tenantCode, u.Code, u.Name, u.ID)
+			return nil
+		},
+	}
+	create.Flags().StringVar(&tenantCode, "tenant", "", "tenant code (required)")
+	create.Flags().StringVar(&code, "code", "", "digits only, 1-30 (required)")
+	create.Flags().StringVar(&name, "name", "", "unit name (required)")
+	for _, f := range []string{"tenant", "code", "name"} {
+		_ = create.MarkFlagRequired(f)
+	}
+
+	cmd.AddCommand(create)
 	return cmd
 }
 
@@ -369,7 +431,7 @@ func newGroupCmd() *cobra.Command {
 	create.Flags().StringVar(&tenantCode, "tenant", "", "tenant code (required)")
 	create.Flags().StringVar(&name, "name", "", "group name (required)")
 	create.Flags().StringVar(&description, "description", "", "what the group is for")
-	create.Flags().StringVar(&visibility, "visibility", "tenant", "users the members see: tenant (all users of the tenant) or group (only their own group)")
+	create.Flags().StringVar(&visibility, "visibility", "tenant", "users the members see: tenant (all users of the tenant), group (only their own group) or unit (their own unit and the units below)")
 	_ = create.MarkFlagRequired("tenant")
 	_ = create.MarkFlagRequired("name")
 
@@ -425,7 +487,7 @@ func newGroupCmd() *cobra.Command {
 	}
 	setVisibility.Flags().StringVar(&vTenant, "tenant", "", "tenant code (required)")
 	setVisibility.Flags().StringVar(&vGroup, "group", "", "group name (required)")
-	setVisibility.Flags().StringVar(&vValue, "visibility", "", "tenant or group (required)")
+	setVisibility.Flags().StringVar(&vValue, "visibility", "", "tenant, group or unit (required)")
 	for _, f := range []string{"tenant", "group", "visibility"} {
 		_ = setVisibility.MarkFlagRequired(f)
 	}

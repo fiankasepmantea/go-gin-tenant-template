@@ -25,6 +25,7 @@ Table rules (see `docs/multi-tenancy.md`): `{table}_id uuid` (UUID v7), `{table}
 | 7 | `app_versions` | global, no RLS |
 | 8 | `endpoints.scope` | `tenant` or `platform`: which token level may use the endpoint |
 | 9 | `password_resets` | password reset requests (token hash, expiry, single use), RLS |
+| 16 | `units`, `users.unit_id` | the organisation tree of a tenant (the code of a child starts with the code of its parent); `groups.user_visibility` also allows `unit` |
 | 15 | `users.group_rank` | rank inside the group (0-1000): with `user_visibility` `group`, a user sees the users of the own group of lower or equal rank |
 | 14 | `groups.user_visibility` | `tenant` (default) or `group`: which users a member of the group sees in the user list |
 

@@ -94,6 +94,14 @@ type Filter struct {
 	AtMost bool
 }
 
+// Condition is a raw SQL condition with placeholders, for limits a plain column filter cannot express (for
+// example "the user is in this unit or in a unit below it"). It is written by server code only: never build
+// SQL or arguments from client input.
+type Condition struct {
+	SQL  string
+	Args []any
+}
+
 // Sort orders the result by one column.
 type Sort struct {
 	Column string
@@ -109,7 +117,9 @@ type ListParams struct {
 	PerPage int // default 20, maximum 100
 
 	Filters []Filter
-	Sort    []Sort // the primary key is always added last, so paging is stable
+	// Conditions are extra raw conditions, combined with AND. Server code only, see Condition.
+	Conditions []Condition
+	Sort       []Sort // the primary key is always added last, so paging is stable
 
 	// CreatedFrom (inclusive) and CreatedBefore (exclusive) bound the created_at column. Zero means unbounded.
 	CreatedFrom   time.Time
@@ -159,6 +169,9 @@ func scope(conn *gorm.DB, table string, p ListParams) (*gorm.DB, error) {
 		} else {
 			conn = conn.Where(clause.Eq{Column: col, Value: f.Value})
 		}
+	}
+	for _, c := range p.Conditions {
+		conn = conn.Where(c.SQL, c.Args...)
 	}
 	if !p.CreatedFrom.IsZero() {
 		conn = conn.Where(table+".created_at >= ?", p.CreatedFrom)

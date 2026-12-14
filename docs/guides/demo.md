@@ -78,6 +78,10 @@ curl -s http://localhost:8080/api/v1/users -H "Authorization: Bearer <access_tok
 - What a group sees in the user list is a separate setting (`user_visibility`), so a cashier does not see the whole company.
 - Everything is also available through the API and the CLI, and the console, the web app and the mobile app use the same API.
 
+## 4b. One organisation with a tree of units
+
+The third demo tenant (`<code>-mabes`, for example `demo-mabes`) is one organisation: Mabes (`1`), Polda Jabar (`123`), Polda Jateng (`124`), Polres Bandung (`12345`), Polrestabes Semarang (`12456`), Polsek Cibiru (`1234567`) and Polsek Banyumanik (`1245678`). Log in as `mabes` to see everyone, as `poldajabar` to see only Jabar, Bandung and Cibiru (not Mabes, not Jateng), and as `polsekcibiru` to see only Cibiru. `anggotacibiru` (rank 1) does not see the Kapolsek (rank 5) of the same unit. The unit codes build the tree; the group `komando` has `user_visibility` `unit`. The `orgadmin` user manages the units.
+
 ## 5. Reset
 
 Run the seed again to put the user visibility back to the plan (grants you added stay). To remove it completely:

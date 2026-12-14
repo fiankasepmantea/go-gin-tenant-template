@@ -21,13 +21,17 @@ type demoGroup struct {
 
 type demoUser struct {
 	Username, Name, Group string
-	Rank                  int // rank in the group: higher sees the lower ones
+	Rank                  int    // rank in the group: higher sees the lower ones
+	UnitCode              string // code of the unit, "" for none
 }
+
+type demoUnit struct{ Code, Name string }
 
 type demoTenant struct {
 	Code, Name string
 	Groups     []demoGroup
 	Users      []demoUser
+	Units      []demoUnit
 }
 
 // The routes of the users module that the limited demo groups may call.
@@ -37,8 +41,9 @@ const (
 )
 
 // demoPlan is what `demo seed` creates for the tenant code: a main tenant with an administrator and two limited
-// groups, and a second tenant whose "kasir" group has the same name as the main one. It exists to show that
-// users of another tenant are never visible, even in a group with the same name.
+// groups, a second tenant whose "kasir" group has the same name as the main one (to show that users of another
+// tenant are never visible, even in a group with the same name), and a third tenant that is one organisation
+// with a tree of units: Mabes, Polda, Polres and Polsek (one tenant per organisation).
 func demoPlan(code string) []demoTenant {
 	return []demoTenant{
 		{
@@ -53,14 +58,14 @@ func demoPlan(code string) []demoTenant {
 					Endpoints: []string{"GET " + routeUsers, "GET " + routeUserByID, "PATCH " + routeUserByID}},
 			},
 			Users: []demoUser{
-				{"admin", "Demo Admin", "admin", 0},
-				{"supervisor", "Demo Supervisor", "supervisor", 0},
-				{"kasir", "Demo Kasir", "kasir", 0},
-				{"kasir2", "Demo Kasir Two", "kasir", 0},
-				{"budi", "Budi (manager)", "finansial", 10},
-				{"dedi", "Dedi (staff)", "finansial", 1},
-				{"agus", "Agus (staff)", "finansial", 1},
-				{"deni", "Deni (staff)", "finansial", 1},
+				{"admin", "Demo Admin", "admin", 0, ""},
+				{"supervisor", "Demo Supervisor", "supervisor", 0, ""},
+				{"kasir", "Demo Kasir", "kasir", 0, ""},
+				{"kasir2", "Demo Kasir Two", "kasir", 0, ""},
+				{"budi", "Budi (manager)", "finansial", 10, ""},
+				{"dedi", "Dedi (staff)", "finansial", 1, ""},
+				{"agus", "Agus (staff)", "finansial", 1, ""},
+				{"deni", "Deni (staff)", "finansial", 1, ""},
 			},
 		},
 		{
@@ -69,7 +74,35 @@ func demoPlan(code string) []demoTenant {
 				{Name: "kasir", Description: "Same name as in the main tenant", Visibility: group.VisibilityGroup,
 					Endpoints: []string{"GET " + routeUsers, "GET " + routeUserByID}},
 			},
-			Users: []demoUser{{"outsider", "Outsider Kasir", "kasir", 0}},
+			Users: []demoUser{{"outsider", "Outsider Kasir", "kasir", 0, ""}},
+		},
+		{
+			Code: code + "-mabes", Name: "Demo Organisation",
+			Groups: []demoGroup{
+				{Name: "admin", Description: "Full access, including the units", Visibility: group.VisibilityTenant, All: true},
+				{Name: "komando", Description: "Sees the own unit and every unit below, never above or beside", Visibility: group.VisibilityUnit,
+					Endpoints: []string{"GET " + routeUsers, "GET " + routeUserByID, "POST " + routeUsers, "PATCH " + routeUserByID}},
+			},
+			Units: []demoUnit{
+				{"1", "Mabes"},
+				{"123", "Polda Jabar"},
+				{"124", "Polda Jateng"},
+				{"12345", "Polres Bandung"},
+				{"12456", "Polrestabes Semarang"},
+				{"1234567", "Polsek Cibiru"},
+				{"1245678", "Polsek Banyumanik"},
+			},
+			Users: []demoUser{
+				{"orgadmin", "Org Admin", "admin", 0, ""},
+				{"mabes", "Kapolri (Mabes)", "komando", 5, "1"},
+				{"poldajabar", "Kapolda Jabar", "komando", 5, "123"},
+				{"poldajateng", "Kapolda Jateng", "komando", 5, "124"},
+				{"polresbandung", "Kapolres Bandung", "komando", 5, "12345"},
+				{"polrestabes", "Kapolrestabes Semarang", "komando", 5, "12456"},
+				{"polsekcibiru", "Kapolsek Cibiru", "komando", 5, "1234567"},
+				{"anggotacibiru", "Anggota Polsek Cibiru", "komando", 1, "1234567"},
+				{"polsekbanyumanik", "Kapolsek Banyumanik", "komando", 5, "1245678"},
+			},
 		},
 	}
 }
@@ -81,6 +114,11 @@ func (p *Provisioner) SeedDemo(ctx context.Context, code, plainPassword string, 
 	for _, t := range demoPlan(code) {
 		if _, err := p.CreateTenant(ctx, t.Code, t.Name); err != nil && !errors.Is(err, ErrAlreadyExists) {
 			return fmt.Errorf("tenant %s: %w", t.Code, err)
+		}
+		for _, un := range t.Units {
+			if _, err := p.CreateUnit(ctx, t.Code, un.Code, un.Name); err != nil && !errors.Is(err, ErrAlreadyExists) {
+				return fmt.Errorf("unit %s/%s: %w", t.Code, un.Code, err)
+			}
 		}
 		for _, g := range t.Groups {
 			_, err := p.CreateGroupWith(ctx, t.Code, g.Name, g.Description, g.Visibility)
@@ -105,7 +143,12 @@ func (p *Provisioner) SeedDemo(ctx context.Context, code, plainPassword string, 
 			if err := p.SetUserRank(ctx, t.Code, u.Username, u.Rank); err != nil {
 				return fmt.Errorf("user %s/%s: %w", t.Code, u.Username, err)
 			}
-			_, _ = fmt.Fprintf(out, "  tenant=%-10s username=%-11s group=%-11s rank=%d\n", t.Code, u.Username, u.Group, u.Rank)
+			if u.UnitCode != "" {
+				if err := p.SetUserUnit(ctx, t.Code, u.Username, u.UnitCode); err != nil {
+					return fmt.Errorf("user %s/%s: %w", t.Code, u.Username, err)
+				}
+			}
+			_, _ = fmt.Fprintf(out, "  tenant=%-12s username=%-16s group=%-11s rank=%d unit=%s\n", t.Code, u.Username, u.Group, u.Rank, u.UnitCode)
 		}
 	}
 	return nil
@@ -119,8 +162,8 @@ func newDemoCmd() *cobra.Command {
 	seed := &cobra.Command{
 		Use:   "seed",
 		Short: "Create demo tenants, groups and users (safe to run again)",
-		Long: "Creates a demo tenant with an admin, a supervisor, two kasir users, a finance manager with three staff, and a second tenant with a kasir\n" +
-			"of its own. The admin group sees every user of its tenant; supervisor and kasir see only their own group.\n" +
+		Long: "Creates a demo tenant with an admin, a supervisor, two kasir users, a finance manager with three staff, a second tenant with a kasir\n" +
+			"of its own, and a third tenant that is one organisation with units (Mabes, Polda, Polres, Polsek). The admin group sees every user of its tenant; supervisor and kasir see only their own group.\n" +
 			"All demo users get the same password. Run it on a development database, not on production." +
 			fmt.Sprintf(stdinHelp, "demo seed"),
 		Args:    cobra.NoArgs,

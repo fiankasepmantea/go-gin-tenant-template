@@ -9,6 +9,7 @@ import (
 
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/core"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/password"
+	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/tenant"
 )
 
 var (
@@ -22,12 +23,19 @@ var (
 	ErrOutsideGroup = errors.New("user: outside your group")
 )
 
+// ErrOutsideUnit: the user making the request may only work with the users of their own unit and of the units
+// below it (the group has user_visibility "unit"), and the request would put a user somewhere else.
+var ErrOutsideUnit = errors.New("user: outside your unit")
+
 // ErrAboveRank: the user making the request may only give rank up to their own.
 var ErrAboveRank = errors.New("user: rank above your own")
 
 // visibilityTenant is the value of groups.user_visibility that shows every user of the tenant.
-// The other allowed value is "group" (see migration 000014).
-const visibilityTenant = "tenant"
+// The other allowed values are "group" (migration 000014) and "unit" (migration 000016).
+const (
+	visibilityTenant = "tenant"
+	visibilityUnit   = "unit"
+)
 
 // Viewer is the user who makes a request and what they may see in the user list.
 type Viewer struct {
@@ -35,12 +43,57 @@ type Viewer struct {
 	GroupID *string // nil: no group
 	Rank    int     // rank of the viewer in the group
 	Limited bool    // true: only the users of GroupID with a rank up to Rank (and the viewer) are visible
+
+	// ByUnit (always with Limited) means the group shows the own unit and the units below it instead of the
+	// own group. UnitID and UnitCode are the unit of the viewer; no unit means the viewer sees only themselves.
+	ByUnit   bool
+	UnitID   *string
+	UnitCode string
+}
+
+// below tells whether code is the code of a unit strictly below the viewer's unit: the viewer's code is a
+// proper prefix of it ("123" is above "12345").
+func (v Viewer) below(code string) bool {
+	return v.UnitCode != "" && len(code) > len(v.UnitCode) && strings.HasPrefix(code, v.UnitCode)
+}
+
+// seesByUnit is sees for a viewer whose group shows units: everything below the own unit, and the users of the
+// own unit with a rank up to the viewer's. Nothing above or beside.
+func (v Viewer) seesByUnit(u *User) bool {
+	if v.UnitCode == "" || u.UnitCode == nil {
+		return false
+	}
+	if *u.UnitCode == v.UnitCode {
+		return u.GroupRank <= v.Rank
+	}
+	return v.below(*u.UnitCode)
+}
+
+// mayChange tells whether a viewer whose group shows units may change (edit, delete, reset the password of) a
+// user they can see. Seeing is by unit, but changing is limited to the viewer's own group: otherwise a commander
+// could reset the password of an administrator who sits in a unit below.
+func (v Viewer) mayChange(u *User) bool {
+	if !v.ByUnit || u.ID == v.UserID {
+		return true
+	}
+	return v.GroupID != nil && u.GroupID != nil && *u.GroupID == *v.GroupID
+}
+
+// sameUnit tells whether the unit id of a request ("" meaning no unit) is the unit the user has now.
+func sameUnit(requested string, current *string) bool {
+	if current == nil {
+		return requested == ""
+	}
+	return requested == *current
 }
 
 // sees tells whether the viewer may see the user. A viewer always sees themselves.
 func (v Viewer) sees(u *User) bool {
 	if !v.Limited || u.ID == v.UserID {
 		return true
+	}
+	if v.ByUnit {
+		return v.seesByUnit(u)
 	}
 	return v.GroupID != nil && u.GroupID != nil && *v.GroupID == *u.GroupID && u.GroupRank <= v.Rank
 }
@@ -70,6 +123,35 @@ func (v Viewer) restrict(in []core.Filter) []core.Filter {
 	return append(out, core.Filter{Column: "user_id", Value: v.UserID})
 }
 
+// restrictByUnit is the unit version of restrict: a condition that keeps the viewer, the users of the own unit
+// with a rank up to the viewer's, and every user of a unit below. Client filters on the columns it decides are
+// dropped. A viewer without a unit sees only themselves.
+func (v Viewer) restrictByUnit(ctx context.Context, p core.ListParams) (core.ListParams, error) {
+	kept := make([]core.Filter, 0, len(p.Filters))
+	for _, f := range p.Filters {
+		switch f.Column {
+		case "group_id", "user_id", "group_rank", "unit_id":
+		default:
+			kept = append(kept, f)
+		}
+	}
+	p.Filters = kept
+	if v.UnitID == nil || v.UnitCode == "" {
+		p.Filters = append(p.Filters, core.Filter{Column: "user_id", Value: v.UserID})
+		return p, nil
+	}
+	tid, ok := tenant.IDFrom(ctx)
+	if !ok {
+		return p, core.ErrNoTenant
+	}
+	p.Conditions = append(p.Conditions, core.Condition{
+		SQL: "(users.user_id = ? OR (users.unit_id = ? AND users.group_rank <= ?) OR users.unit_id IN " +
+			"(SELECT unit_id FROM units WHERE tenant_id = ? AND code LIKE ? AND code <> ? AND deleted_at IS NULL))",
+		Args: []any{v.UserID, *v.UnitID, v.Rank, tid, v.UnitCode + "%", v.UnitCode},
+	})
+	return p, nil
+}
+
 // Store is what the service needs from the data layer. *Repository satisfies it, and a test can pass a fake.
 type Store interface {
 	Create(ctx context.Context, e *User) error
@@ -78,6 +160,8 @@ type Store interface {
 	Update(ctx context.Context, id string, fields map[string]any) error
 	Delete(ctx context.Context, id string) error
 	ViewerOf(ctx context.Context, userID string) (Viewer, error)
+	// UnitCodeOf is the code of a unit of the tenant, or core.ErrNotFound.
+	UnitCodeOf(ctx context.Context, unitID string) (string, error)
 }
 
 // Sessions ends the sessions of a user. *session.Repository satisfies it.
@@ -98,15 +182,18 @@ type CreateInput struct {
 	Password  string
 	GroupID   *string // nil: no group
 	GroupRank *int    // nil: 0
+	UnitID    *string // nil: no unit (a user of a unit-limited group gets the unit of the creator)
 	IsActive  *bool   // nil: active
 }
 
-// Changes are the fields of a user that can change; nil means "leave as is". GroupID "" removes the group.
+// Changes are the fields of a user that can change; nil means "leave as is". GroupID and UnitID "" remove the
+// group and the unit.
 type Changes struct {
 	Email     *string
 	Name      *string
 	GroupID   *string
 	GroupRank *int
+	UnitID    *string
 	IsActive  *bool
 }
 
@@ -139,7 +226,12 @@ func (s *Service) ListVisible(ctx context.Context, actorID string, p core.ListPa
 	if err != nil {
 		return core.Page[User]{}, err
 	}
-	if v.Limited {
+	switch {
+	case v.ByUnit:
+		if p, err = v.restrictByUnit(ctx, p); err != nil {
+			return core.Page[User]{}, err
+		}
+	case v.Limited:
 		p.Filters = v.restrict(p.Filters)
 	}
 	return s.store.List(ctx, p)
@@ -174,14 +266,21 @@ func (s *Service) requireVisible(ctx context.Context, v Viewer, id string) error
 	if !v.sees(u) {
 		return core.ErrNotFound
 	}
+	if !v.mayChange(u) {
+		return ErrOutsideGroup
+	}
 	return nil
 }
 
-// CanImport is ErrOutsideGroup for a user whose group limits the user list: an import creates users in any group.
+// CanImport is an error for a user whose group limits the user list: an import creates users in any group
+// and any unit.
 func (s *Service) CanImport(ctx context.Context, actorID string) error {
 	v, err := s.store.ViewerOf(ctx, actorID)
 	if err != nil {
 		return err
+	}
+	if v.ByUnit {
+		return ErrOutsideUnit
 	}
 	if v.Limited {
 		return ErrOutsideGroup
@@ -189,8 +288,28 @@ func (s *Service) CanImport(ctx context.Context, actorID string) error {
 	return nil
 }
 
+// unitAllowed tells whether a viewer whose group shows units may put a user in the unit: their own unit, or one
+// below it. A unit that does not exist counts as outside, so the answer does not reveal which ids exist.
+func (s *Service) unitAllowed(ctx context.Context, v Viewer, unitID string) (bool, error) {
+	if v.UnitID == nil {
+		return false, nil
+	}
+	if unitID == *v.UnitID {
+		return true, nil
+	}
+	code, err := s.store.UnitCodeOf(ctx, unitID)
+	if errors.Is(err, core.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return v.below(code), nil
+}
+
 // CreateAs is Create for the user actorID. When their group limits the user list, the new user always joins
-// that group: a group_id of another group is refused, and none means "my group".
+// that group: a group_id of another group is refused, and none means "my group". For a viewer whose group shows
+// units, the new user also gets a unit of the viewer or below it (none means "my unit").
 func (s *Service) CreateAs(ctx context.Context, actorID string, in CreateInput) (*User, error) {
 	v, err := s.store.ViewerOf(ctx, actorID)
 	if err != nil {
@@ -200,10 +319,35 @@ func (s *Service) CreateAs(ctx context.Context, actorID string, in CreateInput) 
 		if v.GroupID == nil || (in.GroupID != nil && *in.GroupID != *v.GroupID) {
 			return nil, ErrOutsideGroup
 		}
-		if in.GroupRank != nil && *in.GroupRank > v.Rank {
-			return nil, ErrAboveRank
-		}
 		in.GroupID = v.GroupID
+		if v.ByUnit {
+			if v.UnitID == nil {
+				return nil, ErrOutsideUnit
+			}
+			unit := v.UnitID
+			if in.UnitID != nil {
+				ok, err := s.unitAllowed(ctx, v, *in.UnitID)
+				if err != nil {
+					return nil, err
+				}
+				if !ok {
+					return nil, ErrOutsideUnit
+				}
+				unit = in.UnitID
+			}
+			in.UnitID = unit
+			// Peers in the own unit are capped at the viewer's rank; users of the units below are not.
+			if *unit == *v.UnitID && in.GroupRank != nil && *in.GroupRank > v.Rank {
+				return nil, ErrAboveRank
+			}
+		} else {
+			if in.UnitID != nil {
+				return nil, ErrOutsideUnit
+			}
+			if in.GroupRank != nil && *in.GroupRank > v.Rank {
+				return nil, ErrAboveRank
+			}
+		}
 	}
 	return s.Create(ctx, in)
 }
@@ -232,6 +376,7 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*User, error) {
 		Name:         strings.TrimSpace(in.Name),
 		PasswordHash: hash,
 		GroupID:      in.GroupID,
+		UnitID:       in.UnitID,
 		IsActive:     in.IsActive == nil || *in.IsActive,
 	}
 	if in.GroupRank != nil {
@@ -262,14 +407,27 @@ func (s *Service) Update(ctx context.Context, actorID, id string, ch Changes) (*
 		if !v.sees(target) {
 			return nil, core.ErrNotFound
 		}
+		if !v.mayChange(target) {
+			return nil, ErrOutsideGroup
+		}
 		// Such a user cannot move anyone (themselves included) to another group or out of it. Sending the
 		// group the user has now is not a move: forms send the group back unchanged.
 		if ch.GroupID != nil && !sameGroup(*ch.GroupID, target.GroupID) && (v.GroupID == nil || *ch.GroupID != *v.GroupID) {
 			return nil, ErrOutsideGroup
 		}
-		// Nobody can be given a rank above the one the viewer has: that would let a user lift themselves.
-		if ch.GroupRank != nil && *ch.GroupRank > v.Rank {
-			return nil, ErrAboveRank
+		if v.ByUnit {
+			if err := s.checkUnitChange(ctx, v, target, ch); err != nil {
+				return nil, err
+			}
+		} else {
+			// Nobody can be given a rank above the one the viewer has: that would let a user lift themselves.
+			if ch.GroupRank != nil && *ch.GroupRank > v.Rank {
+				return nil, ErrAboveRank
+			}
+			// Without units in their group, such a user cannot move anyone to another unit either.
+			if ch.UnitID != nil && !sameUnit(*ch.UnitID, target.UnitID) {
+				return nil, ErrOutsideUnit
+			}
 		}
 	}
 	fields := map[string]any{}
@@ -289,6 +447,13 @@ func (s *Service) Update(ctx context.Context, actorID, id string, ch Changes) (*
 	if ch.GroupRank != nil {
 		fields["group_rank"] = *ch.GroupRank
 	}
+	if ch.UnitID != nil {
+		if *ch.UnitID == "" {
+			fields["unit_id"] = nil
+		} else {
+			fields["unit_id"] = *ch.UnitID
+		}
+	}
 	if ch.IsActive != nil {
 		fields["is_active"] = *ch.IsActive
 	}
@@ -301,6 +466,44 @@ func (s *Service) Update(ctx context.Context, actorID, id string, ch Changes) (*
 		}
 	}
 	return s.store.GetByID(ctx, id)
+}
+
+// checkUnitChange applies the rules of a viewer whose group shows units to an update of a visible user: the user
+// stays in the viewer's unit or below it, never leaves every unit, and nobody who ends up in the viewer's own
+// unit has a rank above the viewer's (that would let a user lift themselves or a subordinate past them).
+func (s *Service) checkUnitChange(ctx context.Context, v Viewer, target *User, ch Changes) error {
+	if v.UnitID == nil {
+		// Only possible for the viewer themselves: they see nobody else. They may edit their profile, not the unit.
+		if ch.UnitID != nil && !sameUnit(*ch.UnitID, target.UnitID) {
+			return ErrOutsideUnit
+		}
+		if ch.GroupRank != nil && *ch.GroupRank > v.Rank {
+			return ErrAboveRank
+		}
+		return nil
+	}
+	result := target.UnitID
+	if ch.UnitID != nil && !sameUnit(*ch.UnitID, target.UnitID) {
+		if *ch.UnitID == "" {
+			return ErrOutsideUnit
+		}
+		ok, err := s.unitAllowed(ctx, v, *ch.UnitID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return ErrOutsideUnit
+		}
+		result = ch.UnitID
+	}
+	rank := target.GroupRank
+	if ch.GroupRank != nil {
+		rank = *ch.GroupRank
+	}
+	if result != nil && *result == *v.UnitID && rank > v.Rank {
+		return ErrAboveRank
+	}
+	return nil
 }
 
 // Delete deletes a user and ends their sessions. The caller (actorID) cannot delete themselves.

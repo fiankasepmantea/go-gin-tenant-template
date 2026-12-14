@@ -116,6 +116,7 @@ Notes:
 - Changes take effect within seconds (caches of up to 30 seconds in some cases).
 - `user_visibility` decides which users the members of the group see in the user list: `tenant` (everyone in your tenant, the default) or `group` (only the users of their own group). Users of another tenant are never shown. Set `group` for roles such as `cashier` that should not see the whole company.
 - `group_rank` (0-1000, in `/api/v1/users`) is the level of a user in the group. In a group set to `group`, a user sees the users of the group of lower or equal level: give the manager 10 and the staff 1, and the manager sees the staff while the staff does not see the manager. People of the same level see each other. Nobody can give a level above their own.
+- `user_visibility` `unit` is for an organisation with a tree of units (`/api/v1/units`, administrators only): members see their own unit and every unit below it, never above or beside. The code of a unit is digits only and never changes; `123` is below `1`, and `12345` is below `123`. Give `/units` only to administrators.
 - A group that still has users cannot be deleted (409 `conflict`). Move or delete its users first.
 - Be careful with your own group: do not revoke the permission to manage permissions from the group you use.
 - New features from later releases are not granted to groups automatically; the service provider will tell you, or you grant them with the `PUT` above.

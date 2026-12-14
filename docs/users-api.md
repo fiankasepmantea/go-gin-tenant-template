@@ -30,6 +30,18 @@ created with the CLI (`tenantctl user create`).
   patch, delete and password. Nobody can give a rank above their own (403), so a user cannot lift themselves or a
   colleague. An administrator whose group shows the whole tenant has no such limit. With `tenant` visibility the rank
   has no effect.
+- **Units (one tenant per organisation)**: an organisation such as Mabes Polri is one tenant, and its structure is a
+  tree of units inside it. A unit has a `code` of 1-30 digits and a `name` (`/api/v1/units`, administrators only: the
+  list is not filtered). The code builds the tree and never changes: `123` is below `1`, `12345` is below `123`, and
+  `124` is beside `123`. A user has `unit_id` (the response also carries `unit_code` and `unit_name`). In a group with
+  `user_visibility` `unit`, a user sees the users of the own unit with a rank up to their own, and every user of the
+  units below; never the units above or beside, and never another tenant. Get, patch, delete and password of a user
+  outside that answer 404. A user can create users only in the own unit or below (none means the own unit), can move
+  a user only to the own unit or below, and cannot remove a user from every unit (403 outside your unit). The group of
+  a new user is the group of the creator. The rank cap above applies only to users who end up in the own unit; users
+  of a unit below may have any rank. A user of a unit group can see the users below but change (edit, delete, reset the password of) only those of their own group (403 otherwise), so a commander cannot touch an administrator who sits in a unit below. Import is refused (403). A unit that has users or units below cannot be deleted
+  (409). A user without a unit sees only themselves. The tree starts at the top unit of the organisation (a ministry
+  above it would need shorter codes and is not modelled).
 - `group_name` is the name of the group of the user (`null`: no group). It is read for the tenant in the context only.
 - **Passwords** are never returned. A new password must pass the same policy as a password change (at least 10 and
   at most 1024 characters) and is hashed with argon2id.

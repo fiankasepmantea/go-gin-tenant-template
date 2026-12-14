@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 
@@ -9,11 +10,18 @@ import (
 
 func TestDemoPlan(t *testing.T) {
 	plan := demoPlan("demo")
-	if len(plan) != 2 || plan[0].Code != "demo" || plan[1].Code != "demo-b" {
+	if len(plan) != 3 || plan[0].Code != "demo" || plan[1].Code != "demo-b" || plan[2].Code != "demo-mabes" {
 		t.Fatalf("tenants: %+v", plan)
 	}
 	for _, tn := range plan {
 		groups := map[string]demoGroup{}
+		units := map[string]bool{}
+		for _, un := range tn.Units {
+			if !regexp.MustCompile(`^[0-9]{1,30}$`).MatchString(un.Code) || units[un.Code] {
+				t.Errorf("%s: unit code %q is not unique digits", tn.Code, un.Code)
+			}
+			units[un.Code] = true
+		}
 		for _, g := range tn.Groups {
 			if _, err := checkVisibility(g.Visibility); err != nil {
 				t.Errorf("%s/%s: %v", tn.Code, g.Name, err)
@@ -38,6 +46,9 @@ func TestDemoPlan(t *testing.T) {
 			if _, ok := groups[u.Group]; !ok {
 				t.Errorf("%s: user %s is in unknown group %q", tn.Code, u.Username, u.Group)
 			}
+			if u.UnitCode != "" && !units[u.UnitCode] {
+				t.Errorf("%s: user %s is in unknown unit %q", tn.Code, u.Username, u.UnitCode)
+			}
 		}
 	}
 	// The hierarchy demo: the manager ranks above every staff member of the same group.
@@ -61,12 +72,44 @@ func TestDemoPlan(t *testing.T) {
 }
 
 func TestCheckVisibility(t *testing.T) {
-	for in, want := range map[string]string{"": "tenant", "tenant": "tenant", "group": "group"} {
+	for in, want := range map[string]string{"": "tenant", "tenant": "tenant", "group": "group", "unit": "unit"} {
 		if got, err := checkVisibility(in); err != nil || got != want {
 			t.Errorf("checkVisibility(%q) = %q, %v", in, got, err)
 		}
 	}
 	if _, err := checkVisibility("everyone"); err == nil {
 		t.Error("an unknown visibility must be refused")
+	}
+}
+
+// The organisation demo: every unit but Mabes has a parent whose code is a prefix of its own, and the two
+// poldas are beside each other (neither code is a prefix of the other).
+func TestDemoPlan_UnitTree(t *testing.T) {
+	org := demoPlan("demo")[2]
+	codes := map[string]string{}
+	for _, u := range org.Units {
+		codes[u.Code] = u.Name
+	}
+	for code := range codes {
+		if code == "1" {
+			continue
+		}
+		parent := false
+		for other := range codes {
+			if other != code && strings.HasPrefix(code, other) {
+				parent = true
+			}
+		}
+		if !parent {
+			t.Errorf("unit %s has no unit above it", code)
+		}
+	}
+	if strings.HasPrefix("124", "123") || strings.HasPrefix("123", "124") {
+		t.Error("the two poldas must be beside each other")
+	}
+	for _, g := range org.Groups {
+		if g.Name == "komando" && g.Visibility != group.VisibilityUnit {
+			t.Error("komando must see by unit")
+		}
 	}
 }

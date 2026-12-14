@@ -116,6 +116,7 @@ Catatan:
 - Perubahan berlaku dalam hitungan detik (cache sampai 30 detik pada beberapa kasus).
 - `user_visibility` menentukan pengguna mana yang dilihat anggota grup di daftar pengguna: `tenant` (semua pengguna di tenant Anda, bawaan) atau `group` (hanya pengguna di grupnya sendiri). Pengguna tenant lain tidak pernah ditampilkan. Pakai `group` untuk peran seperti `kasir` yang tidak perlu melihat seluruh perusahaan.
 - `group_rank` (0-1000, di `/api/v1/users`) adalah level pengguna di grup. Di grup yang diatur `group`, pengguna melihat pengguna grup dengan level lebih rendah atau sama: beri atasan 10 dan bawahan 1, maka atasan melihat bawahan sedangkan bawahan tidak melihat atasan. Orang dengan level sama saling melihat. Tidak ada yang bisa memberi level di atas levelnya sendiri.
+- `user_visibility` `unit` untuk organisasi dengan pohon satuan (`/api/v1/units`, hanya administrator): anggota melihat satuannya sendiri dan semua satuan di bawahnya, tidak ke atas atau ke samping. Kode satuan hanya angka dan tidak pernah berubah; `123` ada di bawah `1`, dan `12345` di bawah `123`. Berikan `/units` hanya kepada administrator.
 - Grup yang masih punya pengguna tidak bisa dihapus (409 `conflict`). Pindahkan atau hapus penggunanya dulu.
 - Hati-hati dengan grup Anda sendiri: jangan mencabut izin untuk mengelola izin dari grup yang Anda pakai.
 - Fitur baru dari rilis berikutnya tidak otomatis diberikan ke grup; penyedia layanan akan memberi tahu atau Anda memberinya lewat `PUT` di atas.

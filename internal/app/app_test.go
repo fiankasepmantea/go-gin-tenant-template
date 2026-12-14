@@ -14,6 +14,9 @@ func TestRoutes(t *testing.T) {
 	}
 	for _, want := range []string{
 		"POST /api/v1/auth/login",
+		"GET /api/v1/units",
+		"POST /api/v1/units",
+		"DELETE /api/v1/units/:id",
 		"GET /api/v1/groups",
 		"POST /api/v1/groups",
 		"GET /api/v1/groups/:id",

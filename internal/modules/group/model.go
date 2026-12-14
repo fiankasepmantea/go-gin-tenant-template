@@ -11,6 +11,7 @@ import (
 const (
 	VisibilityTenant = "tenant" // every user of the tenant
 	VisibilityGroup  = "group"  // only the users of the same group
+	VisibilityUnit   = "unit"   // the users of the own unit and of the units below it (see the unit module)
 )
 
 type Group struct {
@@ -19,7 +20,7 @@ type Group struct {
 	TenantID    string `gorm:"column:tenant_id" json:"tenant_id"`
 	Name        string `gorm:"column:name" json:"name"`
 	Description string `gorm:"column:description" json:"description"`
-	// UserVisibility is VisibilityTenant or VisibilityGroup. The default tag keeps a Group built without it valid.
+	// UserVisibility is VisibilityTenant, VisibilityGroup or VisibilityUnit. The default tag keeps a Group built without it valid.
 	UserVisibility string         `gorm:"column:user_visibility;default:tenant" json:"user_visibility"`
 	CreatedAt      time.Time      `gorm:"column:created_at" json:"created_at"`
 	UpdatedAt      time.Time      `gorm:"column:updated_at" json:"updated_at"`

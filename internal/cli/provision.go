@@ -16,6 +16,7 @@ import (
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/group"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/rbac"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/tenant"
+	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/unit"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/user"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/auth"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/database"
@@ -35,6 +36,7 @@ type Provisioner struct {
 	tenants *tenant.Repository
 	users   *user.Repository
 	groups  *group.Repository
+	units   *unit.Repository
 	eps     *endpoint.Repository
 	rbac    *rbac.Repository
 	router  *database.Router // nil: every tenant is in db
@@ -46,7 +48,7 @@ func NewProvisioner(db *gorm.DB, hasher *password.Hasher) *Provisioner {
 	return &Provisioner{
 		db: db, hasher: hasher,
 		tenants: tenant.NewRepository(db), users: user.NewRepository(db),
-		groups: group.NewRepository(db), eps: endpoint.NewRepository(db), rbac: rbac.NewRepository(db),
+		groups: group.NewRepository(db), units: unit.NewRepository(db), eps: endpoint.NewRepository(db), rbac: rbac.NewRepository(db),
 	}
 }
 
@@ -317,15 +319,15 @@ func (p *Provisioner) CreateGroup(ctx context.Context, tenantCode, name, descrip
 	return p.CreateGroupWith(ctx, tenantCode, name, description, group.VisibilityTenant)
 }
 
-// checkVisibility accepts the two values of groups.user_visibility; empty means "tenant".
+// checkVisibility accepts the values of groups.user_visibility; empty means "tenant".
 func checkVisibility(v string) (string, error) {
 	switch v {
 	case "", group.VisibilityTenant:
 		return group.VisibilityTenant, nil
-	case group.VisibilityGroup:
+	case group.VisibilityGroup, group.VisibilityUnit:
 		return v, nil
 	}
-	return "", fmt.Errorf("visibility must be %q or %q", group.VisibilityTenant, group.VisibilityGroup)
+	return "", fmt.Errorf("visibility must be %q, %q or %q", group.VisibilityTenant, group.VisibilityGroup, group.VisibilityUnit)
 }
 
 // CreateGroupWith is CreateGroup with the user visibility: "tenant" (members see every user of the tenant) or
@@ -419,6 +421,52 @@ func (p *Provisioner) SetUserGroup(ctx context.Context, tenantCode, username, gr
 			return err
 		}
 		return p.users.Update(ctx, u.ID, map[string]any{"group_id": g.ID})
+	})
+}
+
+// CreateUnit creates a unit of the tenant. The code is digits only and builds the tree: the unit "12345" is
+// below the unit "123", which is below "1". It never changes afterwards.
+func (p *Provisioner) CreateUnit(ctx context.Context, tenantCode, code, name string) (*unit.Unit, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 150 {
+		return nil, errors.New("unit name must be 1-150 characters")
+	}
+	ctx, err := p.tenantByCode(ctx, tenantCode)
+	if err != nil {
+		return nil, err
+	}
+	u := &unit.Unit{Code: code, Name: name}
+	err = p.tx(ctx, auth.LevelTenant, func(ctx context.Context) error {
+		return unit.NewService(p.units).Create(ctx, u)
+	})
+	if err != nil {
+		return nil, conflictOr(err, "unit "+strings.TrimSpace(code)+" in this tenant")
+	}
+	return u, nil
+}
+
+// SetUserUnit puts a user of the tenant into the unit with the given code of the same tenant.
+func (p *Provisioner) SetUserUnit(ctx context.Context, tenantCode, username, unitCode string) error {
+	ctx, err := p.tenantByCode(ctx, tenantCode)
+	if err != nil {
+		return err
+	}
+	return p.tx(ctx, auth.LevelTenant, func(ctx context.Context) error {
+		un, err := p.units.FindByCode(ctx, strings.TrimSpace(unitCode))
+		if errors.Is(err, core.ErrNotFound) {
+			return fmt.Errorf("unit %q does not exist in this tenant", unitCode)
+		}
+		if err != nil {
+			return err
+		}
+		u, err := p.users.FindByUsername(ctx, username)
+		if errors.Is(err, core.ErrNotFound) {
+			return fmt.Errorf("user %q does not exist in this tenant", username)
+		}
+		if err != nil {
+			return err
+		}
+		return p.users.Update(ctx, u.ID, map[string]any{"unit_id": un.ID})
 	})
 }
 

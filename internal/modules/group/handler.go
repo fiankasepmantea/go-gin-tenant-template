@@ -11,14 +11,14 @@ import (
 type createInput struct {
 	Name        string `json:"name" binding:"required,max=100"`
 	Description string `json:"description" binding:"max=500"`
-	// UserVisibility: "tenant" (default) shows members every user of the tenant, "group" only their own group.
-	UserVisibility string `json:"user_visibility" binding:"omitempty,oneof=tenant group"`
+	// UserVisibility: "tenant" (default) shows members every user of the tenant, "group" only their own group, "unit" their own unit and the units below it.
+	UserVisibility string `json:"user_visibility" binding:"omitempty,oneof=tenant group unit"`
 }
 
 type updateInput struct { // pointers: nil means "not sent"
 	Name           *string `json:"name" binding:"omitempty,min=1,max=100"`
 	Description    *string `json:"description" binding:"omitempty,max=500"`
-	UserVisibility *string `json:"user_visibility" binding:"omitempty,oneof=tenant group"`
+	UserVisibility *string `json:"user_visibility" binding:"omitempty,oneof=tenant group unit"`
 }
 
 // Handler serves /groups with the standard endpoints of crud.Handler. It reads the request and writes the

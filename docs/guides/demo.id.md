@@ -78,6 +78,10 @@ curl -s http://localhost:8080/api/v1/users -H "Authorization: Bearer <access_tok
 - Apa yang dilihat grup di daftar pengguna adalah pengaturan terpisah (`user_visibility`), jadi kasir tidak melihat seluruh perusahaan.
 - Semuanya juga tersedia lewat API dan CLI, dan console, aplikasi web, serta aplikasi mobile memakai API yang sama.
 
+## 4b. Satu organisasi dengan pohon satuan
+
+Tenant demo ketiga (`<kode>-mabes`, misalnya `demo-mabes`) adalah satu organisasi: Mabes (`1`), Polda Jabar (`123`), Polda Jateng (`124`), Polres Bandung (`12345`), Polrestabes Semarang (`12456`), Polsek Cibiru (`1234567`), dan Polsek Banyumanik (`1245678`). Masuk sebagai `mabes` untuk melihat semuanya, sebagai `poldajabar` untuk hanya melihat Jabar, Bandung, dan Cibiru (bukan Mabes, bukan Jateng), dan sebagai `polsekcibiru` untuk hanya melihat Cibiru. `anggotacibiru` (level 1) tidak melihat Kapolsek (level 5) di satuan yang sama. Kode satuan membentuk pohon; grup `komando` memakai `user_visibility` `unit`. Pengguna `orgadmin` mengelola satuan.
+
 ## 5. Reset
 
 Jalankan seed lagi untuk mengembalikan visibility pengguna ke rencana (izin yang Anda tambah tetap ada). Untuk menghapus seluruhnya:

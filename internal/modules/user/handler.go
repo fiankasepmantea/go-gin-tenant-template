@@ -20,7 +20,8 @@ type createInput struct {
 	Password  string  `json:"password" binding:"required"`
 	GroupID   *string `json:"group_id" binding:"omitempty,uuid"`
 	GroupRank *int    `json:"group_rank" binding:"omitempty,min=0,max=1000"` // default 0
-	IsActive  *bool   `json:"is_active"`                                     // default true
+	UnitID    *string `json:"unit_id" binding:"omitempty,uuid"`
+	IsActive  *bool   `json:"is_active"` // default true
 }
 
 type updateInput struct { // pointers: nil means "not sent"
@@ -28,6 +29,7 @@ type updateInput struct { // pointers: nil means "not sent"
 	Name      *string `json:"name" binding:"omitempty,min=1,max=100"`
 	GroupID   *string `json:"group_id" binding:"omitempty,uuid|eq="` // "" removes the user from the group
 	GroupRank *int    `json:"group_rank" binding:"omitempty,min=0,max=1000"`
+	UnitID    *string `json:"unit_id" binding:"omitempty,uuid|eq="` // "" removes the user from the unit
 	IsActive  *bool   `json:"is_active"`
 }
 
@@ -51,7 +53,7 @@ func NewHandler(svc *Service, imp *Importer, mw ...gin.HandlerFunc) *Handler {
 }
 
 var userPolicy = request.ListPolicy{
-	Filterable: []string{"username", "email", "name", "is_active", "group_id"},
+	Filterable: []string{"username", "email", "name", "is_active", "group_id", "unit_id"},
 	Sortable:   []string{"username", "email", "name", "created_at"},
 }
 
@@ -87,7 +89,7 @@ func (h *Handler) Document(d *openapi.Doc) {
 	d.Add(openapi.Op{Method: "GET", Path: h.base, Summary: "List users of the tenant", Tag: tag, Result: u, Kind: openapi.List, Query: q})
 	d.Add(openapi.Op{Method: "GET", Path: h.base + "/:id", Summary: "Get a user", Tag: tag, Result: u})
 	d.Add(openapi.Op{Method: "POST", Path: h.base, Summary: "Create a user in the tenant", Tag: tag, Body: createInput{}, Result: u, Status: 201})
-	d.Add(openapi.Op{Method: "PATCH", Path: h.base + "/:id", Summary: "Change a user (send only what changes; group_id \"\" removes the group; group_rank is 0-1000). Deactivating ends the sessions", Tag: tag, Body: updateInput{}, Result: u})
+	d.Add(openapi.Op{Method: "PATCH", Path: h.base + "/:id", Summary: "Change a user (send only what changes; group_id \"\" removes the group; group_rank is 0-1000; unit_id \"\" removes the unit). Deactivating ends the sessions", Tag: tag, Body: updateInput{}, Result: u})
 	d.Add(openapi.Op{Method: "DELETE", Path: h.base + "/:id", Summary: "Delete a user and end the sessions", Tag: tag, Kind: openapi.Message})
 	d.Add(openapi.Op{Method: "GET", Path: h.base + "/import/template", Summary: "Download the .xlsx template for importing users", Tag: tag, Binary: true})
 	d.Add(openapi.Op{Method: "POST", Path: h.base + "/import", Tag: tag, Result: ImportResult{}, Status: 200,
@@ -134,7 +136,7 @@ func (h *Handler) create(c *gin.Context) {
 		h.fail(c, err)
 		return
 	}
-	if u.GroupID != nil { // the response carries group_name, like the list
+	if u.GroupID != nil || u.UnitID != nil { // the response carries group_name and unit_name, like the list
 		if full, err := h.svc.GetByID(ctx, u.ID); err == nil {
 			u = full
 		}
@@ -202,6 +204,8 @@ func (h *Handler) fail(c *gin.Context, err error) {
 		response.Abort(c, response.CodeForbidden, "You cannot deactivate or delete your own account.")
 	case errors.Is(err, ErrOutsideGroup):
 		response.Abort(c, response.CodeForbidden, "You can only manage users of your own group.")
+	case errors.Is(err, ErrOutsideUnit):
+		response.Abort(c, response.CodeForbidden, "You can only manage users of your own unit and the units below it.")
 	case errors.Is(err, ErrAboveRank):
 		response.Abort(c, response.CodeForbidden, "You cannot give a rank above your own.")
 	case errors.Is(err, ErrWeakPassword):

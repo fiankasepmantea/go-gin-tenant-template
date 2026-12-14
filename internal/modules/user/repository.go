@@ -165,6 +165,9 @@ func (r *Repository) List(ctx context.Context, p core.ListParams) (core.Page[Use
 	if err := r.fillGroupNames(ctx, ptrs); err != nil {
 		return page, err
 	}
+	if err := r.fillUnits(ctx, ptrs); err != nil {
+		return page, err
+	}
 	return page, nil
 }
 
@@ -175,6 +178,9 @@ func (r *Repository) GetByID(ctx context.Context, id string) (*User, error) {
 		return nil, err
 	}
 	if err := r.fillGroupNames(ctx, []*User{u}); err != nil {
+		return nil, err
+	}
+	if err := r.fillUnits(ctx, []*User{u}); err != nil {
 		return nil, err
 	}
 	return u, nil
@@ -222,6 +228,67 @@ func (r *Repository) fillGroupNames(ctx context.Context, users []*User) error {
 	return nil
 }
 
+// fillUnits sets UnitCode and UnitName on the users that have a unit, with one query for all of them. Only
+// units of the tenant in the context are read.
+func (r *Repository) fillUnits(ctx context.Context, users []*User) error {
+	var ids []string
+	seen := map[string]bool{}
+	for _, u := range users {
+		if u.UnitID != nil && !seen[*u.UnitID] {
+			seen[*u.UnitID] = true
+			ids = append(ids, *u.UnitID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	tid, ok := tenant.IDFrom(ctx)
+	if !ok {
+		return core.ErrNoTenant
+	}
+	var rows []struct{ UnitID, Code, Name string }
+	err := database.From(ctx, r.db).Table("units").
+		Select("unit_id::text AS unit_id, code, name").
+		Where("tenant_id = ? AND unit_id IN ? AND deleted_at IS NULL", tid, ids).
+		Find(&rows).Error
+	if err != nil {
+		return fmt.Errorf("users: read units: %w", err)
+	}
+	byID := make(map[string]int, len(rows))
+	for i, row := range rows {
+		byID[row.UnitID] = i
+	}
+	for _, u := range users {
+		if u.UnitID == nil {
+			continue
+		}
+		if i, ok := byID[*u.UnitID]; ok {
+			code, name := rows[i].Code, rows[i].Name
+			u.UnitCode, u.UnitName = &code, &name
+		}
+	}
+	return nil
+}
+
+// UnitCodeOf returns the code of a unit of the tenant in the context, or core.ErrNotFound.
+func (r *Repository) UnitCodeOf(ctx context.Context, unitID string) (string, error) {
+	tid, ok := tenant.IDFrom(ctx)
+	if !ok {
+		return "", core.ErrNoTenant
+	}
+	var rows []string
+	err := database.From(ctx, r.db).Table("units").
+		Where("tenant_id = ? AND unit_id = ? AND deleted_at IS NULL", tid, unitID).
+		Limit(1).Pluck("code", &rows).Error
+	if err != nil {
+		return "", fmt.Errorf("users: read unit: %w", err)
+	}
+	if len(rows) == 0 {
+		return "", core.ErrNotFound
+	}
+	return rows[0], nil
+}
+
 // ViewerOf tells what the user (the one making a request) may see in the user list: the group of the user and
 // whether the group limits the list to its own members. Only a group that says "tenant" lifts the limit, so a
 // user without a group, or with a group that is gone, sees only themselves. Same tenant as the context.
@@ -234,10 +301,13 @@ func (r *Repository) ViewerOf(ctx context.Context, userID string) (Viewer, error
 		GroupID    *string
 		GroupRank  int
 		Visibility *string
+		UnitID     *string
+		UnitCode   *string
 	}
 	res := database.From(ctx, r.db).Table("users u").
-		Select("CASE WHEN g.group_id IS NULL THEN NULL ELSE u.group_id::text END AS group_id, u.group_rank AS group_rank, g.user_visibility AS visibility").
+		Select("CASE WHEN g.group_id IS NULL THEN NULL ELSE u.group_id::text END AS group_id, u.group_rank AS group_rank, g.user_visibility AS visibility, CASE WHEN un.unit_id IS NULL THEN NULL ELSE u.unit_id::text END AS unit_id, un.code AS unit_code").
 		Joins("LEFT JOIN groups g ON g.group_id = u.group_id AND g.tenant_id = u.tenant_id AND g.deleted_at IS NULL").
+		Joins("LEFT JOIN units un ON un.unit_id = u.unit_id AND un.tenant_id = u.tenant_id AND un.deleted_at IS NULL").
 		Where("u.tenant_id = ? AND u.user_id = ? AND u.deleted_at IS NULL", tid, userID).
 		Limit(1).Scan(&row)
 	if res.Error != nil {
@@ -246,10 +316,16 @@ func (r *Repository) ViewerOf(ctx context.Context, userID string) (Viewer, error
 	if res.RowsAffected == 0 {
 		return Viewer{}, core.ErrNotFound
 	}
-	return Viewer{
+	v := Viewer{
 		UserID:  userID,
 		GroupID: row.GroupID,
 		Rank:    row.GroupRank,
 		Limited: row.Visibility == nil || *row.Visibility != visibilityTenant,
-	}, nil
+		ByUnit:  row.Visibility != nil && *row.Visibility == visibilityUnit,
+		UnitID:  row.UnitID,
+	}
+	if row.UnitCode != nil {
+		v.UnitCode = *row.UnitCode
+	}
+	return v, nil
 }

@@ -19,6 +19,11 @@ type User struct {
 	// GroupRank is the rank in the group, 0-1000. In a group whose members see only their own group, a user sees
 	// the users of lower or equal rank.
 	GroupRank int `gorm:"column:group_rank" json:"group_rank"`
+	// UnitID is the unit (see the unit module) the user belongs to; nil means none.
+	UnitID *string `gorm:"column:unit_id" json:"unit_id"`
+	// UnitCode and UnitName are filled by the repository when users are read. They are not columns.
+	UnitCode *string `gorm:"-" json:"unit_code"`
+	UnitName *string `gorm:"-" json:"unit_name"`
 	// GroupName is filled by the repository when users are read (nil: no group). It is not a column.
 	GroupName    *string        `gorm:"-" json:"group_name"`
 	Username     string         `gorm:"column:username" json:"username"`

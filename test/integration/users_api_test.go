@@ -328,3 +328,143 @@ func TestUsersAPI_Hierarchy(t *testing.T) {
 		t.Fatalf("manager gets staff: %d %s", res.Status, res.Raw)
 	}
 }
+
+// One tenant, one organisation: a user whose group has visibility "unit" sees the own unit and every unit below,
+// never above or beside. The same holds for opening, editing and creating users.
+func TestUsersAPI_UnitTree(t *testing.T) {
+	e, admin := userAdmin(t)
+	ctx := context.Background()
+	const base = "/api/v1/users"
+
+	if _, err := e.prov.CreateGroupWith(ctx, "tokoa", "komando", "", "unit"); err != nil {
+		t.Fatal(err)
+	}
+	read := []string{"GET /api/v1/users", "GET /api/v1/users/:id", "POST /api/v1/users", "PATCH /api/v1/users/:id"}
+	if _, err := e.prov.GrantEndpoints(ctx, "tokoa", "komando", false, read); err != nil {
+		t.Fatal(err)
+	}
+	for _, un := range [][2]string{{"1", "Mabes"}, {"123", "Polda Jabar"}, {"124", "Polda Jateng"}, {"12345", "Polres Bandung"}, {"1234567", "Polsek Cibiru"}} {
+		if _, err := e.prov.CreateUnit(ctx, "tokoa", un[0], un[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// a unit code is unique in the tenant, and digits only
+	if _, err := e.prov.CreateUnit(ctx, "tokoa", "123", "Again"); err == nil {
+		t.Fatal("a second unit with the same code must be refused")
+	}
+	if _, err := e.prov.CreateUnit(ctx, "tokoa", "12x", "Bad"); err == nil {
+		t.Fatal("a unit code with letters must be refused")
+	}
+	members := map[string]string{"mabes": "1", "jabar": "123", "jateng": "124", "bandung": "12345", "cibiru": "1234567"}
+	for name, code := range members {
+		if _, err := e.prov.CreateTenantUser(ctx, "tokoa", name, name+"@x.test", name, "password-of-"+name+"-aa"); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.prov.SetUserGroup(ctx, "tokoa", name, "komando"); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.prov.SetUserUnit(ctx, "tokoa", name, code); err != nil {
+			t.Fatal(err)
+		}
+	}
+	settle()
+
+	ids := map[string]string{}
+	for _, u := range page2(t, call(t, e.r, http.MethodGet, base+"?per_page=100", admin, "")) {
+		ids[u.Username] = u.ID
+	}
+	usernames := func(token string) map[string]bool {
+		res := call(t, e.r, http.MethodGet, base+"?per_page=100", token, "")
+		if res.Status != 200 {
+			t.Fatalf("list: %d %s", res.Status, res.Raw)
+		}
+		out := map[string]bool{}
+		for _, u := range page2(t, res) {
+			out[u.Username] = true
+		}
+		return out
+	}
+	login := func(name string) string {
+		return login(t, e.r, "/api/v1/auth/login", "tokoa", name, "password-of-"+name+"-aa")
+	}
+
+	mabes, jabar, cibiru := login("mabes"), login("jabar"), login("cibiru")
+	if got := usernames(mabes); len(got) != 5 {
+		t.Fatalf("mabes sees %v, want everyone", got)
+	}
+	if got := usernames(jabar); len(got) != 3 || !got["jabar"] || !got["bandung"] || !got["cibiru"] {
+		t.Fatalf("polda jabar sees %v, want itself and the units below", got)
+	}
+	if got := usernames(cibiru); len(got) != 1 || !got["cibiru"] {
+		t.Fatalf("polsek cibiru sees %v, want only itself", got)
+	}
+	// a client cannot widen the list with its own filter
+	if res := call(t, e.r, http.MethodGet, base+"?unit_id="+ids["mabes"], jabar, ""); res.Status != 200 || strings.Contains(res.Raw, `"username":"mabes"`) {
+		t.Fatalf("filter widened the list: %d %s", res.Status, res.Raw)
+	}
+
+	// one user: below is visible and carries unit_code and unit_name, above and beside answer 404
+	if res := call(t, e.r, http.MethodGet, base+"/"+ids["cibiru"], jabar, ""); res.Status != 200 ||
+		!strings.Contains(res.Raw, `"unit_code":"1234567"`) || !strings.Contains(res.Raw, `"unit_name":"Polsek Cibiru"`) {
+		t.Fatalf("polda gets polsek: %d %s", res.Status, res.Raw)
+	}
+	for _, name := range []string{"mabes", "jateng"} {
+		if res := call(t, e.r, http.MethodGet, base+"/"+ids[name], jabar, ""); res.Status != 404 {
+			t.Fatalf("polda jabar gets %s: %d %s", name, res.Status, res.Raw)
+		}
+		if res := call(t, e.r, http.MethodPatch, base+"/"+ids[name], jabar, `{"name":"x"}`); res.Status != 404 {
+			t.Fatalf("polda jabar edits %s: %d %s", name, res.Status, res.Raw)
+		}
+	}
+	if res := call(t, e.r, http.MethodGet, base+"/"+ids["bandung"], cibiru, ""); res.Status != 404 {
+		t.Fatalf("polsek gets the polres above: %d %s", res.Status, res.Raw)
+	}
+
+	// units come from the administrator's list
+	unitIDs := map[string]string{}
+	var units struct {
+		Data []struct {
+			ID   string `json:"unit_id"`
+			Code string `json:"code"`
+		} `json:"data"`
+	}
+	res := call(t, e.r, http.MethodGet, "/api/v1/units?per_page=100", admin, "")
+	if res.Status != 200 {
+		t.Fatalf("units: %d %s", res.Status, res.Raw)
+	}
+	mustJSON(t, res.Body.Data, &units)
+	for _, u := range units.Data {
+		unitIDs[u.Code] = u.ID
+	}
+	if len(unitIDs) != 5 {
+		t.Fatalf("units: %s", res.Raw)
+	}
+	// the commander may only move or create users in the own unit and below
+	if res := call(t, e.r, http.MethodPatch, base+"/"+ids["bandung"], jabar, `{"unit_id":"`+unitIDs["1234567"]+`"}`); res.Status != 200 {
+		t.Fatalf("move down: %d %s", res.Status, res.Raw)
+	}
+	for _, code := range []string{"1", "124"} {
+		if res := call(t, e.r, http.MethodPatch, base+"/"+ids["bandung"], jabar, `{"unit_id":"`+unitIDs[code]+`"}`); res.Status != 403 {
+			t.Fatalf("move to %s: %d %s", code, res.Status, res.Raw)
+		}
+	}
+	if res := call(t, e.r, http.MethodPatch, base+"/"+ids["bandung"], jabar, `{"unit_id":""}`); res.Status != 403 {
+		t.Fatalf("remove from every unit: %d %s", res.Status, res.Raw)
+	}
+	newUser := func(name, unit string) string {
+		return `{"username":"` + name + `","email":"` + name + `@x.test","name":"` + name + `","password":"password-of-` + name + `-aa","unit_id":"` + unit + `"}`
+	}
+	if res := call(t, e.r, http.MethodPost, base, jabar, newUser("anggota", unitIDs["12345"])); res.Status != 201 {
+		t.Fatalf("create below: %d %s", res.Status, res.Raw)
+	}
+	if res := call(t, e.r, http.MethodPost, base, jabar, newUser("intruder", unitIDs["124"])); res.Status != 403 {
+		t.Fatalf("create beside: %d %s", res.Status, res.Raw)
+	}
+	if res := call(t, e.r, http.MethodPost, base, jabar, newUser("sneak", unitIDs["1"])); res.Status != 403 {
+		t.Fatalf("create above: %d %s", res.Status, res.Raw)
+	}
+	// a unit that has users or units below cannot be deleted
+	if res := call(t, e.r, http.MethodDelete, "/api/v1/units/"+unitIDs["123"], admin, ""); res.Status != 409 {
+		t.Fatalf("delete a unit with units below: %d %s", res.Status, res.Raw)
+	}
+}
