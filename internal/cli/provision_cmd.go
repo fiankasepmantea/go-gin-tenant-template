@@ -365,7 +365,40 @@ func newUserCmd() *cobra.Command {
 		_ = setUnit.MarkFlagRequired(f)
 	}
 
-	cmd.AddCommand(create, setGroupCmd, setRank, setUnit)
+	var egTenant, egUser, egGroup string
+	extraGroup := func(use, short string, run func(*Provisioner, context.Context, string, string, string) error, done string) *cobra.Command {
+		cmd := &cobra.Command{
+			Use:     use,
+			Short:   short,
+			Args:    cobra.NoArgs,
+			Example: "  tenantctl user " + use + " --tenant acme --username budi --group gudang",
+			RunE: func(cmd *cobra.Command, _ []string) error {
+				p, closeFn, err := openProvisioner()
+				if err != nil {
+					return err
+				}
+				defer closeFn()
+				if err := run(p, context.Background(), egTenant, egUser, egGroup); err != nil {
+					return err
+				}
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), done+"\n", egUser, egGroup)
+				return nil
+			},
+		}
+		cmd.Flags().StringVar(&egTenant, "tenant", "", "tenant code (required)")
+		cmd.Flags().StringVar(&egUser, "username", "", "login name (required)")
+		cmd.Flags().StringVar(&egGroup, "group", "", "group name (required)")
+		for _, f := range []string{"tenant", "username", "group"} {
+			_ = cmd.MarkFlagRequired(f)
+		}
+		return cmd
+	}
+	addGroup := extraGroup("add-group", "Give a user one more group (two roles); the permissions of all groups add up",
+		(*Provisioner).AddUserGroup, "user %s now also has the group %s")
+	removeGroup := extraGroup("remove-group", "Take an extra group away from a user (the primary group stays)",
+		(*Provisioner).RemoveUserGroup, "user %s no longer has the extra group %s")
+
+	cmd.AddCommand(create, setGroupCmd, setRank, setUnit, addGroup, removeGroup)
 	return cmd
 }
 

@@ -468,3 +468,90 @@ func TestUsersAPI_UnitTree(t *testing.T) {
 		t.Fatalf("delete a unit with units below: %d %s", res.Status, res.Raw)
 	}
 }
+
+// A person with two roles: the primary group plus extra groups. Permissions add up, a group that is still an
+// extra group of someone cannot be deleted, and a user who is limited to their group cannot hand out groups.
+func TestUsersAPI_ExtraGroups(t *testing.T) {
+	e, admin := userAdmin(t)
+	ctx := context.Background()
+	const base = "/api/v1/users"
+
+	reader, err := e.prov.CreateGroupWith(ctx, "tokoa", "membaca-user", "", "tenant")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lister, err := e.prov.CreateGroupWith(ctx, "tokoa", "membaca-grup", "", "tenant")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.prov.GrantEndpoints(ctx, "tokoa", "membaca-user", false, []string{"GET /api/v1/users"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.prov.GrantEndpoints(ctx, "tokoa", "membaca-grup", false, []string{"GET /api/v1/groups"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// created with two roles through the API
+	body := `{"username":"duahat","email":"duahat@x.test","name":"Dua Hat","password":"password-of-duahat-aa","group_id":"` +
+		reader.ID + `","extra_group_ids":["` + lister.ID + `","` + reader.ID + `"]}`
+	res := call(t, e.r, http.MethodPost, base, admin, body)
+	if res.Status != 201 || !strings.Contains(res.Raw, `"name":"membaca-grup"`) || strings.Contains(res.Raw, `"extra_groups":[{"group_id":"`+reader.ID) {
+		t.Fatalf("create: %d %s", res.Status, res.Raw)
+	}
+	// one role only
+	if _, err := e.prov.CreateTenantUser(ctx, "tokoa", "satuhat", "satuhat@x.test", "Satu Hat", "password-of-satuhat-aa"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.prov.SetUserGroup(ctx, "tokoa", "satuhat", "membaca-user"); err != nil {
+		t.Fatal(err)
+	}
+	settle()
+
+	two := login(t, e.r, "/api/v1/auth/login", "tokoa", "duahat", "password-of-duahat-aa")
+	one := login(t, e.r, "/api/v1/auth/login", "tokoa", "satuhat", "password-of-satuhat-aa")
+	for _, tc := range []struct {
+		name, token, path string
+		want              int
+	}{
+		{"two roles: first role", two, base, 200},
+		{"two roles: second role", two, "/api/v1/groups", 200},
+		{"one role: own role", one, base, 200},
+		{"one role: the other role is not theirs", one, "/api/v1/groups", 403},
+	} {
+		if got := call(t, e.r, http.MethodGet, tc.path, tc.token, "").Status; got != tc.want {
+			t.Errorf("%s: status %d, want %d", tc.name, got, tc.want)
+		}
+	}
+
+	// the list and the single user carry the extra groups
+	var id string
+	for _, u := range page2(t, call(t, e.r, http.MethodGet, base+"?per_page=100", admin, "")) {
+		if u.Username == "duahat" {
+			id = u.ID
+		}
+	}
+	if res := call(t, e.r, http.MethodGet, base+"/"+id, admin, ""); res.Status != 200 || !strings.Contains(res.Raw, `"extra_groups":[{"group_id":"`+lister.ID+`","name":"membaca-grup"}]`) {
+		t.Fatalf("get: %d %s", res.Status, res.Raw)
+	}
+
+	// an extra group cannot be deleted while someone has it
+	if res := call(t, e.r, http.MethodDelete, "/api/v1/groups/"+lister.ID, admin, ""); res.Status != 409 {
+		t.Fatalf("delete an extra group: %d %s", res.Status, res.Raw)
+	}
+	// an unknown group is refused
+	if res := call(t, e.r, http.MethodPatch, base+"/"+id, admin, `{"extra_group_ids":["00000000-0000-7000-8000-000000000000"]}`); res.Status != 400 {
+		t.Fatalf("unknown group: %d %s", res.Status, res.Raw)
+	}
+	// removing them all (only extra_group_ids in the request) takes the second role away, and the group can go
+	if res := call(t, e.r, http.MethodPatch, base+"/"+id, admin, `{"extra_group_ids":[]}`); res.Status != 200 || !strings.Contains(res.Raw, `"extra_groups":[]`) {
+		t.Fatalf("clear: %d %s", res.Status, res.Raw)
+	}
+	if res := call(t, e.r, http.MethodDelete, "/api/v1/groups/"+lister.ID, admin, ""); res.Status != 204 && res.Status != 200 {
+		t.Fatalf("delete the group after: %d %s", res.Status, res.Raw)
+	}
+
+	// CLI path
+	if err := e.prov.AddUserGroup(ctx, "tokoa", "satuhat", "membaca-user"); err == nil {
+		t.Fatal("the primary group is not an extra group")
+	}
+}

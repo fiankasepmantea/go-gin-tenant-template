@@ -51,6 +51,56 @@ type Viewer struct {
 	UnitCode string
 }
 
+// widestVisibility combines the user_visibility of all groups of a user (a person with two roles): "tenant" beats
+// "unit", which beats "group". A user without any group is limited to themselves.
+func widestVisibility(all []string) (limited, byUnit bool) {
+	limited = true
+	for _, v := range all {
+		switch v {
+		case visibilityTenant:
+			return false, false
+		case visibilityUnit:
+			byUnit = true
+		}
+	}
+	return limited, byUnit
+}
+
+// cleanGroupIDs removes empty and repeated ids and the id of the primary group (it is not an extra group).
+func cleanGroupIDs(ids []string, primary *string) []string {
+	out := make([]string, 0, len(ids))
+	seen := map[string]bool{}
+	if primary != nil {
+		seen[*primary] = true
+	}
+	for _, id := range ids {
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out
+}
+
+// sameGroupSet tells whether the requested extra groups are the ones the user has now (order does not matter).
+// Forms send the groups back unchanged, which is not a change.
+func sameGroupSet(requested []string, current []GroupRef) bool {
+	want := map[string]bool{}
+	for _, id := range requested {
+		want[id] = true
+	}
+	if len(want) != len(current) {
+		return false
+	}
+	for _, g := range current {
+		if !want[g.ID] {
+			return false
+		}
+	}
+	return true
+}
+
 // below tells whether code is the code of a unit strictly below the viewer's unit: the viewer's code is a
 // proper prefix of it ("123" is above "12345").
 func (v Viewer) below(code string) bool {
@@ -160,6 +210,9 @@ type Store interface {
 	Update(ctx context.Context, id string, fields map[string]any) error
 	Delete(ctx context.Context, id string) error
 	ViewerOf(ctx context.Context, userID string) (Viewer, error)
+	// SetExtraGroups makes the extra groups of a user exactly the given groups (core.ErrInvalidInput for a group
+	// that does not exist in the tenant).
+	SetExtraGroups(ctx context.Context, userID string, groupIDs []string) error
 	// UnitCodeOf is the code of a unit of the tenant, or core.ErrNotFound.
 	UnitCodeOf(ctx context.Context, unitID string) (string, error)
 }
@@ -183,7 +236,9 @@ type CreateInput struct {
 	GroupID   *string // nil: no group
 	GroupRank *int    // nil: 0
 	UnitID    *string // nil: no unit (a user of a unit-limited group gets the unit of the creator)
-	IsActive  *bool   // nil: active
+	// ExtraGroupIDs are more groups for a person with two roles; the permissions of all groups add up.
+	ExtraGroupIDs []string
+	IsActive      *bool // nil: active
 }
 
 // Changes are the fields of a user that can change; nil means "leave as is". GroupID and UnitID "" remove the
@@ -194,7 +249,9 @@ type Changes struct {
 	GroupID   *string
 	GroupRank *int
 	UnitID    *string
-	IsActive  *bool
+	// ExtraGroupIDs nil leaves the extra groups as they are; an empty list removes them all.
+	ExtraGroupIDs []string
+	IsActive      *bool
 }
 
 // Service holds the business rules of the users of a tenant. The handler calls the service, the service calls
@@ -319,6 +376,10 @@ func (s *Service) CreateAs(ctx context.Context, actorID string, in CreateInput) 
 		if v.GroupID == nil || (in.GroupID != nil && *in.GroupID != *v.GroupID) {
 			return nil, ErrOutsideGroup
 		}
+		// More groups mean more permissions: only a user who sees the whole tenant may hand them out.
+		if len(in.ExtraGroupIDs) > 0 {
+			return nil, ErrOutsideGroup
+		}
 		in.GroupID = v.GroupID
 		if v.ByUnit {
 			if v.UnitID == nil {
@@ -385,6 +446,11 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*User, error) {
 	if err := s.store.Create(ctx, u); err != nil {
 		return nil, err
 	}
+	if extra := cleanGroupIDs(in.ExtraGroupIDs, in.GroupID); len(extra) > 0 {
+		if err := s.store.SetExtraGroups(ctx, u.ID, extra); err != nil {
+			return nil, err
+		}
+	}
 	return u, nil
 }
 
@@ -408,6 +474,10 @@ func (s *Service) Update(ctx context.Context, actorID, id string, ch Changes) (*
 			return nil, core.ErrNotFound
 		}
 		if !v.mayChange(target) {
+			return nil, ErrOutsideGroup
+		}
+		// The extra groups can be sent back unchanged (forms do), but not changed: that hands out permissions.
+		if ch.ExtraGroupIDs != nil && !sameGroupSet(cleanGroupIDs(ch.ExtraGroupIDs, target.GroupID), target.ExtraGroups) {
 			return nil, ErrOutsideGroup
 		}
 		// Such a user cannot move anyone (themselves included) to another group or out of it. Sending the
@@ -457,8 +527,22 @@ func (s *Service) Update(ctx context.Context, actorID, id string, ch Changes) (*
 	if ch.IsActive != nil {
 		fields["is_active"] = *ch.IsActive
 	}
-	if err := s.store.Update(ctx, id, fields); err != nil {
-		return nil, err
+	// Only extra groups in the request: there is no column to update, and an update without fields is an error.
+	if len(fields) > 0 || ch.ExtraGroupIDs == nil {
+		if err := s.store.Update(ctx, id, fields); err != nil {
+			return nil, err
+		}
+	} else if _, err := s.store.GetByID(ctx, id); err != nil {
+		return nil, err // an unknown or deleted user is a 404, not a foreign key error
+	}
+	if ch.ExtraGroupIDs != nil {
+		var primary *string
+		if ch.GroupID != nil && *ch.GroupID != "" {
+			primary = ch.GroupID
+		}
+		if err := s.store.SetExtraGroups(ctx, id, cleanGroupIDs(ch.ExtraGroupIDs, primary)); err != nil {
+			return nil, err
+		}
 	}
 	if deactivate {
 		if err := s.sessions.RevokeAllForUser(ctx, id, s.now()); err != nil {

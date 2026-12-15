@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/mail"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -421,6 +422,57 @@ func (p *Provisioner) SetUserGroup(ctx context.Context, tenantCode, username, gr
 			return err
 		}
 		return p.users.Update(ctx, u.ID, map[string]any{"group_id": g.ID})
+	})
+}
+
+// AddUserGroup gives a user one more group (a person with two roles). The primary group stays as it is; the
+// permissions of all groups add up, and the widest visibility wins. Adding a group the user has is not an error.
+func (p *Provisioner) AddUserGroup(ctx context.Context, tenantCode, username, groupName string) error {
+	return p.changeExtraGroup(ctx, tenantCode, username, groupName, true)
+}
+
+// RemoveUserGroup takes an extra group away from a user. The primary group is changed with SetUserGroup.
+func (p *Provisioner) RemoveUserGroup(ctx context.Context, tenantCode, username, groupName string) error {
+	return p.changeExtraGroup(ctx, tenantCode, username, groupName, false)
+}
+
+func (p *Provisioner) changeExtraGroup(ctx context.Context, tenantCode, username, groupName string, add bool) error {
+	ctx, err := p.tenantByCode(ctx, tenantCode)
+	if err != nil {
+		return err
+	}
+	return p.tx(ctx, auth.LevelTenant, func(ctx context.Context) error {
+		g, err := p.groups.FindByName(ctx, groupName)
+		if errors.Is(err, core.ErrNotFound) {
+			return fmt.Errorf("group %q does not exist in this tenant", groupName)
+		}
+		if err != nil {
+			return err
+		}
+		found, err := p.users.FindByUsername(ctx, username)
+		if errors.Is(err, core.ErrNotFound) {
+			return fmt.Errorf("user %q does not exist in this tenant", username)
+		}
+		if err != nil {
+			return err
+		}
+		u, err := p.users.GetByID(ctx, found.ID) // with the extra groups
+		if err != nil {
+			return err
+		}
+		if add && u.GroupID != nil && *u.GroupID == g.ID {
+			return fmt.Errorf("group %q is already the primary group of %q", groupName, username)
+		}
+		ids := make([]string, 0, len(u.ExtraGroups)+1)
+		for _, e := range u.ExtraGroups {
+			if add || e.ID != g.ID {
+				ids = append(ids, e.ID)
+			}
+		}
+		if add && !slices.Contains(ids, g.ID) {
+			ids = append(ids, g.ID)
+		}
+		return p.users.SetExtraGroups(ctx, u.ID, ids)
 	})
 }
 

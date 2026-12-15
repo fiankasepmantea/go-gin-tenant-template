@@ -21,6 +21,13 @@ type fakeStore struct {
 	viewer  Viewer            // what ViewerOf returns; the zero value sees everyone
 	users   map[string]*User  // GetByID returns these; any other id gives a plain active user
 	units   map[string]string // unit id -> code, for UnitCodeOf
+	extra   []string          // what SetExtraGroups was last given
+	extraOn bool              // SetExtraGroups was called
+}
+
+func (f *fakeStore) SetExtraGroups(_ context.Context, _ string, ids []string) error {
+	f.extra, f.extraOn = ids, true
+	return f.err
 }
 
 func (f *fakeStore) Create(_ context.Context, e *User) error { f.created = e; return f.err }
@@ -595,6 +602,109 @@ func TestService_Units(t *testing.T) {
 		s, _ := setup(jabar)
 		if err := s.CanImport(ctx, "jabar"); !errors.Is(err, ErrOutsideUnit) {
 			t.Errorf("import: %v", err)
+		}
+	})
+}
+
+func TestWidestVisibility(t *testing.T) {
+	tests := []struct {
+		name        string
+		all         []string
+		wantLimited bool
+		wantByUnit  bool
+	}{
+		{"no group", nil, true, false},
+		{"group only", []string{"group"}, true, false},
+		{"unit only", []string{"unit"}, true, true},
+		{"tenant only", []string{"tenant"}, false, false},
+		{"tenant beats group", []string{"group", "tenant"}, false, false},
+		{"tenant beats unit", []string{"unit", "tenant"}, false, false},
+		{"unit beats group", []string{"group", "unit"}, true, true},
+		{"unknown value is limited", []string{"x"}, true, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			limited, byUnit := widestVisibility(tc.all)
+			if limited != tc.wantLimited || byUnit != tc.wantByUnit {
+				t.Errorf("got limited=%v byUnit=%v, want %v %v", limited, byUnit, tc.wantLimited, tc.wantByUnit)
+			}
+		})
+	}
+}
+
+func TestCleanGroupIDsAndSameGroupSet(t *testing.T) {
+	primary := strp("p")
+	got := cleanGroupIDs([]string{"a", "", "b", "a", "p"}, primary)
+	if len(got) != 2 || got[0] != "a" || got[1] != "b" {
+		t.Errorf("clean = %v, want [a b]", got)
+	}
+	if got := cleanGroupIDs(nil, nil); got == nil || len(got) != 0 {
+		t.Errorf("clean(nil) = %v, want an empty list", got)
+	}
+	cur := []GroupRef{{ID: "a"}, {ID: "b"}}
+	if !sameGroupSet([]string{"b", "a"}, cur) || sameGroupSet([]string{"a"}, cur) || sameGroupSet([]string{"a", "c"}, cur) {
+		t.Error("sameGroupSet must compare as sets")
+	}
+	if !sameGroupSet(nil, nil) {
+		t.Error("no groups equals no groups")
+	}
+}
+
+func TestService_ExtraGroups(t *testing.T) {
+	ctx := context.Background()
+	g := strp("g1")
+
+	t.Run("create stores them without the primary group", func(t *testing.T) {
+		s, st, _ := newSvc()
+		_, err := s.Create(ctx, CreateInput{Username: "ani", Password: "a-long-enough-password", GroupID: g, ExtraGroupIDs: []string{"g1", "g2", "g2", "g3"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(st.extra) != 2 || st.extra[0] != "g2" || st.extra[1] != "g3" {
+			t.Errorf("extra = %v, want [g2 g3]", st.extra)
+		}
+	})
+
+	t.Run("create without them does not touch them", func(t *testing.T) {
+		s, st, _ := newSvc()
+		if _, err := s.Create(ctx, CreateInput{Username: "ani", Password: "a-long-enough-password"}); err != nil || st.extraOn {
+			t.Errorf("err = %v, called = %v", err, st.extraOn)
+		}
+	})
+
+	t.Run("update replaces, clears, or leaves them", func(t *testing.T) {
+		s, st, _ := newSvc()
+		if _, err := s.Update(ctx, "admin", "u1", Changes{ExtraGroupIDs: []string{"g2"}}); err != nil || st.extra[0] != "g2" || st.changed != nil {
+			t.Errorf("replace: err = %v extra = %v changed = %v", err, st.extra, st.changed)
+		}
+		if _, err := s.Update(ctx, "admin", "u1", Changes{ExtraGroupIDs: []string{}}); err != nil || !st.extraOn || len(st.extra) != 0 {
+			t.Errorf("clear: err = %v extra = %v", err, st.extra)
+		}
+		st.extraOn = false
+		name := "New"
+		if _, err := s.Update(ctx, "admin", "u1", Changes{Name: &name}); err != nil || st.extraOn {
+			t.Errorf("leave: err = %v called = %v", err, st.extraOn)
+		}
+	})
+
+	t.Run("a limited viewer cannot hand out groups, but can send them back unchanged", func(t *testing.T) {
+		s, st, _ := newSvc()
+		st.viewer = Viewer{UserID: "me", GroupID: g, Limited: true}
+		st.users = map[string]*User{
+			"me":   {ID: "me", GroupID: g},
+			"mate": {ID: "mate", GroupID: g, ExtraGroups: []GroupRef{{ID: "g2"}}},
+		}
+		if _, err := s.CreateAs(ctx, "me", CreateInput{Username: "n", Password: "a-long-enough-password", ExtraGroupIDs: []string{"g2"}}); !errors.Is(err, ErrOutsideGroup) {
+			t.Errorf("create: %v", err)
+		}
+		if _, err := s.Update(ctx, "me", "mate", Changes{ExtraGroupIDs: []string{"g2", "g9"}}); !errors.Is(err, ErrOutsideGroup) {
+			t.Errorf("add: %v", err)
+		}
+		if _, err := s.Update(ctx, "me", "mate", Changes{ExtraGroupIDs: []string{}}); !errors.Is(err, ErrOutsideGroup) {
+			t.Errorf("clear: %v", err)
+		}
+		if _, err := s.Update(ctx, "me", "mate", Changes{ExtraGroupIDs: []string{"g2"}}); err != nil {
+			t.Errorf("unchanged: %v", err)
 		}
 	})
 }

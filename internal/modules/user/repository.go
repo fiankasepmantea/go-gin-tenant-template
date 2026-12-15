@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/core"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/auth"
@@ -168,6 +169,9 @@ func (r *Repository) List(ctx context.Context, p core.ListParams) (core.Page[Use
 	if err := r.fillUnits(ctx, ptrs); err != nil {
 		return page, err
 	}
+	if err := r.fillExtraGroups(ctx, ptrs); err != nil {
+		return page, err
+	}
 	return page, nil
 }
 
@@ -181,6 +185,9 @@ func (r *Repository) GetByID(ctx context.Context, id string) (*User, error) {
 		return nil, err
 	}
 	if err := r.fillUnits(ctx, []*User{u}); err != nil {
+		return nil, err
+	}
+	if err := r.fillExtraGroups(ctx, []*User{u}); err != nil {
 		return nil, err
 	}
 	return u, nil
@@ -270,6 +277,95 @@ func (r *Repository) fillUnits(ctx context.Context, users []*User) error {
 	return nil
 }
 
+// userGroupRow is a row of user_groups.
+type userGroupRow struct {
+	ID       string `gorm:"column:user_group_id;primaryKey"`
+	TenantID string `gorm:"column:tenant_id"`
+	UserID   string `gorm:"column:user_id"`
+	GroupID  string `gorm:"column:group_id"`
+}
+
+func (userGroupRow) TableName() string { return "user_groups" }
+
+// fillExtraGroups sets ExtraGroups (never nil) on the given users, with one query for all of them.
+func (r *Repository) fillExtraGroups(ctx context.Context, users []*User) error {
+	ids := make([]string, 0, len(users))
+	byUser := make(map[string]*User, len(users))
+	for _, u := range users {
+		u.ExtraGroups = []GroupRef{}
+		ids = append(ids, u.ID)
+		byUser[u.ID] = u
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	tid, ok := tenant.IDFrom(ctx)
+	if !ok {
+		return core.ErrNoTenant
+	}
+	var rows []struct{ UserID, GroupID, Name string }
+	err := database.From(ctx, r.db).Raw(`
+		SELECT ug.user_id::text AS user_id, g.group_id::text AS group_id, g.name AS name
+		FROM user_groups ug
+		JOIN groups g ON g.tenant_id = ug.tenant_id AND g.group_id = ug.group_id AND g.deleted_at IS NULL
+		WHERE ug.tenant_id = ? AND ug.user_id IN ?
+		ORDER BY lower(g.name)`, tid, ids).Scan(&rows).Error
+	if err != nil {
+		return fmt.Errorf("users: read extra groups: %w", err)
+	}
+	for _, row := range rows {
+		// A group that is also the primary group is not shown as an extra one.
+		if u, ok := byUser[row.UserID]; ok && (u.GroupID == nil || *u.GroupID != row.GroupID) {
+			u.ExtraGroups = append(u.ExtraGroups, GroupRef{ID: row.GroupID, Name: row.Name})
+		}
+	}
+	return nil
+}
+
+// SetExtraGroups makes the extra groups of a user of the tenant exactly the given groups. Unknown or deleted
+// groups are refused with core.ErrInvalidInput and nothing changes. It runs inside the request transaction.
+func (r *Repository) SetExtraGroups(ctx context.Context, userID string, groupIDs []string) error {
+	tid, ok := tenant.IDFrom(ctx)
+	if !ok {
+		return core.ErrNoTenant
+	}
+	conn := database.From(ctx, r.db)
+	if len(groupIDs) > 0 {
+		var found int64
+		err := conn.Table("groups").
+			Where("tenant_id = ? AND group_id IN ? AND deleted_at IS NULL", tid, groupIDs).
+			Count(&found).Error
+		if err != nil {
+			return fmt.Errorf("users: check groups: %w", err)
+		}
+		if int(found) != len(groupIDs) {
+			return fmt.Errorf("%w: unknown group", core.ErrInvalidInput)
+		}
+	}
+	var err error
+	if len(groupIDs) == 0 {
+		err = conn.Exec("DELETE FROM user_groups WHERE tenant_id = ? AND user_id = ?", tid, userID).Error
+	} else {
+		err = conn.Exec("DELETE FROM user_groups WHERE tenant_id = ? AND user_id = ? AND group_id NOT IN ?",
+			tid, userID, groupIDs).Error
+	}
+	if err != nil {
+		return fmt.Errorf("users: remove extra groups: %w", err)
+	}
+	if len(groupIDs) == 0 {
+		return nil
+	}
+	rows := make([]userGroupRow, 0, len(groupIDs))
+	for _, id := range groupIDs {
+		rows = append(rows, userGroupRow{ID: idgen.New(), TenantID: tid, UserID: userID, GroupID: id})
+	}
+	err = conn.Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error
+	if err != nil {
+		return fmt.Errorf("users: add extra groups: %w", err)
+	}
+	return nil
+}
+
 // UnitCodeOf returns the code of a unit of the tenant in the context, or core.ErrNotFound.
 func (r *Repository) UnitCodeOf(ctx context.Context, unitID string) (string, error) {
 	tid, ok := tenant.IDFrom(ctx)
@@ -316,12 +412,26 @@ func (r *Repository) ViewerOf(ctx context.Context, userID string) (Viewer, error
 	if res.RowsAffected == 0 {
 		return Viewer{}, core.ErrNotFound
 	}
+	// The widest visibility of all groups of the user wins (a person with two roles).
+	var visibilities []string
+	if row.Visibility != nil {
+		visibilities = append(visibilities, *row.Visibility)
+	}
+	var extra []string
+	err := database.From(ctx, r.db).Raw(`
+		SELECT g.user_visibility FROM user_groups ug
+		JOIN groups g ON g.tenant_id = ug.tenant_id AND g.group_id = ug.group_id AND g.deleted_at IS NULL
+		WHERE ug.tenant_id = ? AND ug.user_id = ?`, tid, userID).Scan(&extra).Error
+	if err != nil {
+		return Viewer{}, fmt.Errorf("users: read viewer groups: %w", err)
+	}
+	limited, byUnit := widestVisibility(append(visibilities, extra...))
 	v := Viewer{
 		UserID:  userID,
 		GroupID: row.GroupID,
 		Rank:    row.GroupRank,
-		Limited: row.Visibility == nil || *row.Visibility != visibilityTenant,
-		ByUnit:  row.Visibility != nil && *row.Visibility == visibilityUnit,
+		Limited: limited,
+		ByUnit:  byUnit,
 		UnitID:  row.UnitID,
 	}
 	if row.UnitCode != nil {

@@ -16,8 +16,11 @@ import (
 
 // UserAccess is what authorization needs to know about a user.
 type UserAccess struct {
-	GroupID *string // nil: the user has no group and can only use public endpoints
-	Active  bool
+	GroupID *string // the primary group; nil: the user has no primary group
+	// ExtraGroupIDs are the other groups of the user (a person with two roles). The user may use what any of
+	// their groups is granted. No group at all means only public endpoints.
+	ExtraGroupIDs []string
+	Active        bool
 }
 
 // Repository reads and writes grants. Every query uses the tenant of the context and runs inside the request's
@@ -28,7 +31,7 @@ type Repository struct {
 
 func NewRepository(db *gorm.DB) *Repository { return &Repository{db: db} }
 
-// UserAccess returns the group and the active flag of a user of the tenant in the context.
+// UserAccess returns the groups and the active flag of a user of the tenant in the context.
 // core.ErrNotFound means there is no such (undeleted) user in this tenant.
 func (r *Repository) UserAccess(ctx context.Context, userID string) (UserAccess, error) {
 	tenantID, ok := tenant.IDFrom(ctx)
@@ -48,7 +51,17 @@ func (r *Repository) UserAccess(ctx context.Context, userID string) (UserAccess,
 	if err != nil {
 		return UserAccess{}, fmt.Errorf("rbac: user access: %w", err)
 	}
-	return UserAccess{GroupID: row.GroupID, Active: row.IsActive}, nil
+	var extra []string
+	err = database.From(ctx, r.db).Raw(`
+		SELECT ug.group_id::text
+		FROM user_groups ug
+		JOIN groups g ON g.tenant_id = ug.tenant_id AND g.group_id = ug.group_id AND g.deleted_at IS NULL
+		WHERE ug.tenant_id = ? AND ug.user_id = ?
+		ORDER BY ug.group_id`, tenantID, userID).Scan(&extra).Error
+	if err != nil {
+		return UserAccess{}, fmt.Errorf("rbac: user extra groups: %w", err)
+	}
+	return UserAccess{GroupID: row.GroupID, ExtraGroupIDs: extra, Active: row.IsActive}, nil
 }
 
 // GroupEndpointIDs returns the ids of the endpoints granted to a group of the tenant in the context.

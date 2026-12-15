@@ -42,6 +42,16 @@ created with the CLI (`tenantctl user create`).
   of a unit below may have any rank. A user of a unit group can see the users below but change (edit, delete, reset the password of) only those of their own group (403 otherwise), so a commander cannot touch an administrator who sits in a unit below. Import is refused (403). A unit that has users or units below cannot be deleted
   (409). A user without a unit sees only themselves. The tree starts at the top unit of the organisation (a ministry
   above it would need shorter codes and is not modelled).
+- **Two roles (extra groups)**: `group_id` is the primary group. `extra_group_ids` (at most 20) gives a person more
+  groups, and the response lists them as `extra_groups` (`group_id` and `name`). The permissions of all groups add
+  up (an endpoint is allowed when any group of the user is granted it). The list of users a person sees follows the
+  widest `user_visibility` of all their groups (`tenant` beats `unit`, which beats `group`); in a group with
+  visibility `group`, the primary group decides which group is shown, and `group_rank` is the level in the primary
+  group. On `PATCH`, `extra_group_ids` replaces the list, an empty list removes all of them, and leaving it out keeps
+  them. Only a user who sees the whole tenant can change extra groups (403 otherwise; sending them back unchanged is
+  fine), because they hand out permissions. An unknown group answers 400. A group that is still the primary or an
+  extra group of someone cannot be deleted (409). A change of the groups is seen by the authorization cache within
+  30 seconds. Move someone for good with `group_id`; add a second role with `extra_group_ids`.
 - `group_name` is the name of the group of the user (`null`: no group). It is read for the tenant in the context only.
 - **Passwords** are never returned. A new password must pass the same policy as a password change (at least 10 and
   at most 1024 characters) and is hashed with argon2id.

@@ -94,6 +94,7 @@ group (`group create --visibility group`, or `user_visibility` in `POST /groups`
 Inside a `group` group the rank of the user (`users.group_rank`, `PATCH /users/:id` or
 `tenantctl user set-rank --tenant acme --username budi --rank 10`) adds a hierarchy: users see the users of the group
 of lower or equal rank, so a manager sees the staff and the staff does not see the manager.
+A user can also have extra groups (two roles, see `docs/users-api.md`): the endpoints they may call are the union of the grants of all their groups, and the widest `user_visibility` wins.
 A third value, `unit`, is for an organisation with a tree of units (see `docs/users-api.md`, "Units"): members see their own
 unit and every unit below it, never above or beside. Give `/units` (create, change, delete units) only to administrators,
 and run `tenantctl endpoint sync` after deploying so that the new routes exist.

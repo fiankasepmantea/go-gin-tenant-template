@@ -19,6 +19,9 @@ type User struct {
 	// GroupRank is the rank in the group, 0-1000. In a group whose members see only their own group, a user sees
 	// the users of lower or equal rank.
 	GroupRank int `gorm:"column:group_rank" json:"group_rank"`
+	// ExtraGroups are the other groups of the user (a person with two roles). GroupID stays the primary group. It is
+	// filled by the repository when users are read; it is not a column.
+	ExtraGroups []GroupRef `gorm:"-" json:"extra_groups"`
 	// UnitID is the unit (see the unit module) the user belongs to; nil means none.
 	UnitID *string `gorm:"column:unit_id" json:"unit_id"`
 	// UnitCode and UnitName are filled by the repository when users are read. They are not columns.
@@ -45,4 +48,10 @@ func (u *User) SetID(id string)  { u.ID = id }
 func (u *User) SetTenantID(id string) {
 	u.TenantID = &id
 	u.Level = auth.LevelTenant
+}
+
+// GroupRef is a group of a user, with its name.
+type GroupRef struct {
+	ID   string `json:"group_id"`
+	Name string `json:"name"`
 }
