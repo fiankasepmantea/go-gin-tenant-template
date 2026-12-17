@@ -38,6 +38,8 @@ type demoTenant struct {
 const (
 	routeUsers    = "/api/v1/users"
 	routeUserByID = "/api/v1/users/:id"
+	routeGroups   = "/api/v1/groups"
+	routeUnits    = "/api/v1/units"
 )
 
 // demoPlan is what `demo seed` creates for the tenant code: a main tenant with an administrator and two limited
@@ -81,7 +83,9 @@ func demoPlan(code string) []demoTenant {
 			Groups: []demoGroup{
 				{Name: "admin", Description: "Full access, including the units", Visibility: group.VisibilityTenant, All: true},
 				{Name: "komando", Description: "Sees the own unit and every unit below, never above or beside", Visibility: group.VisibilityUnit,
-					Endpoints: []string{"GET " + routeUsers, "GET " + routeUserByID, "POST " + routeUsers, "PATCH " + routeUserByID}},
+					Endpoints: []string{"GET " + routeUsers, "GET " + routeUserByID, "POST " + routeUsers, "PATCH " + routeUserByID,
+						// read only: the pickers of the user form list the groups and the units
+						"GET " + routeGroups, "GET " + routeUnits}},
 			},
 			Units: []demoUnit{
 				{"1", "Mabes"},

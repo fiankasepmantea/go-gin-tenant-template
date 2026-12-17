@@ -80,7 +80,7 @@ curl -s http://localhost:8080/api/v1/users -H "Authorization: Bearer <access_tok
 
 ## 4b. Satu organisasi dengan pohon satuan
 
-Tenant demo ketiga (`<kode>-mabes`, misalnya `demo-mabes`) adalah satu organisasi: Mabes (`1`), Polda Jabar (`123`), Polda Jateng (`124`), Polres Bandung (`12345`), Polrestabes Semarang (`12456`), Polsek Cibiru (`1234567`), dan Polsek Banyumanik (`1245678`). Masuk sebagai `mabes` untuk melihat semuanya, sebagai `poldajabar` untuk hanya melihat Jabar, Bandung, dan Cibiru (bukan Mabes, bukan Jateng), dan sebagai `polsekcibiru` untuk hanya melihat Cibiru. `anggotacibiru` (level 1) tidak melihat Kapolsek (level 5) di satuan yang sama. Kode satuan membentuk pohon; grup `komando` memakai `user_visibility` `unit`. Pengguna `orgadmin` mengelola satuan.
+Tenant demo ketiga (`<kode>-mabes`, misalnya `demo-mabes`) adalah satu organisasi: Mabes (`1`), Polda Jabar (`123`), Polda Jateng (`124`), Polres Bandung (`12345`), Polrestabes Semarang (`12456`), Polsek Cibiru (`1234567`), dan Polsek Banyumanik (`1245678`). Masuk sebagai `mabes` untuk melihat semuanya, sebagai `poldajabar` untuk hanya melihat Jabar, Bandung, dan Cibiru (bukan Mabes, bukan Jateng), dan sebagai `polsekcibiru` untuk hanya melihat Cibiru. `anggotacibiru` (level 1) tidak melihat Kapolsek (level 5) di satuan yang sama. Kode satuan membentuk pohon; grup `komando` memakai `user_visibility` `unit`. Pengguna `orgadmin` mengelola satuan. Grup `komando` juga boleh membaca daftar grup dan satuan (tidak lebih dari itu), sehingga pilihan grup dan satuan di formulir pengguna berfungsi untuk seorang komandan.
 
 ## 5. Reset
 
