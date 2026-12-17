@@ -11,11 +11,14 @@ import (
 type createInput struct {
 	Name        string `json:"name" binding:"required,max=100"`
 	Description string `json:"description" binding:"max=500"`
+	// UserVisibility: "tenant" (default) shows members every user of the tenant, "group" only their own group, "unit" their own unit and the units below it.
+	UserVisibility string `json:"user_visibility" binding:"omitempty,oneof=tenant group unit"`
 }
 
 type updateInput struct { // pointers: nil means "not sent"
-	Name        *string `json:"name" binding:"omitempty,min=1,max=100"`
-	Description *string `json:"description" binding:"omitempty,max=500"`
+	Name           *string `json:"name" binding:"omitempty,min=1,max=100"`
+	Description    *string `json:"description" binding:"omitempty,max=500"`
+	UserVisibility *string `json:"user_visibility" binding:"omitempty,oneof=tenant group unit"`
 }
 
 // Handler serves /groups with the standard endpoints of crud.Handler. It reads the request and writes the
@@ -33,7 +36,7 @@ func NewHandler(svc *Service, mw ...gin.HandlerFunc) *Handler {
 		Filterable: []string{"name"},
 		Sortable:   []string{"name", "created_at"},
 		Build: func(in createInput) *Group {
-			return &Group{Name: in.Name, Description: in.Description}
+			return &Group{Name: in.Name, Description: in.Description, UserVisibility: in.UserVisibility}
 		},
 		Changes: func(in updateInput) map[string]any {
 			m := map[string]any{}
@@ -42,6 +45,9 @@ func NewHandler(svc *Service, mw ...gin.HandlerFunc) *Handler {
 			}
 			if in.Description != nil {
 				m["description"] = *in.Description
+			}
+			if in.UserVisibility != nil {
+				m["user_visibility"] = *in.UserVisibility
 			}
 			return m
 		},

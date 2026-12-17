@@ -6,11 +6,13 @@ import (
 	"fmt"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/core"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/auth"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/database"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/idgen"
+	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/tenant"
 )
 
 // Repository for tenant-scoped users. The built-in methods (Create, GetByID, List, ...) are always limited to
@@ -149,4 +151,291 @@ func (r *Repository) Taken(ctx context.Context, usernames, emails []string) (use
 		emailsTaken[f.Email] = true
 	}
 	return usernamesTaken, emailsTaken, nil
+}
+
+// List is core.Repository.List plus the name of the group of every user.
+func (r *Repository) List(ctx context.Context, p core.ListParams) (core.Page[User], error) {
+	page, err := r.Repository.List(ctx, p)
+	if err != nil {
+		return page, err
+	}
+	ptrs := make([]*User, len(page.Items))
+	for i := range page.Items {
+		ptrs[i] = &page.Items[i]
+	}
+	if err := r.fillGroupNames(ctx, ptrs); err != nil {
+		return page, err
+	}
+	if err := r.fillUnits(ctx, ptrs); err != nil {
+		return page, err
+	}
+	if err := r.fillExtraGroups(ctx, ptrs); err != nil {
+		return page, err
+	}
+	return page, nil
+}
+
+// GetByID is core.Repository.GetByID plus the name of the group of the user.
+func (r *Repository) GetByID(ctx context.Context, id string) (*User, error) {
+	u, err := r.Repository.GetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if err := r.fillGroupNames(ctx, []*User{u}); err != nil {
+		return nil, err
+	}
+	if err := r.fillUnits(ctx, []*User{u}); err != nil {
+		return nil, err
+	}
+	if err := r.fillExtraGroups(ctx, []*User{u}); err != nil {
+		return nil, err
+	}
+	return u, nil
+}
+
+// fillGroupNames sets GroupName on the users that have a group, with one query for all of them. Only groups of
+// the tenant in the context are read.
+func (r *Repository) fillGroupNames(ctx context.Context, users []*User) error {
+	var ids []string
+	seen := map[string]bool{}
+	for _, u := range users {
+		if u.GroupID != nil && !seen[*u.GroupID] {
+			seen[*u.GroupID] = true
+			ids = append(ids, *u.GroupID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	tid, ok := tenant.IDFrom(ctx)
+	if !ok {
+		return core.ErrNoTenant
+	}
+	var rows []struct{ GroupID, Name string }
+	err := database.From(ctx, r.db).Table("groups").
+		Select("group_id::text AS group_id, name").
+		Where("tenant_id = ? AND group_id IN ? AND deleted_at IS NULL", tid, ids).
+		Find(&rows).Error
+	if err != nil {
+		return fmt.Errorf("users: read group names: %w", err)
+	}
+	names := make(map[string]string, len(rows))
+	for _, row := range rows {
+		names[row.GroupID] = row.Name
+	}
+	for _, u := range users {
+		if u.GroupID == nil {
+			continue
+		}
+		if name, ok := names[*u.GroupID]; ok {
+			n := name
+			u.GroupName = &n
+		}
+	}
+	return nil
+}
+
+// fillUnits sets UnitCode and UnitName on the users that have a unit, with one query for all of them. Only
+// units of the tenant in the context are read.
+func (r *Repository) fillUnits(ctx context.Context, users []*User) error {
+	var ids []string
+	seen := map[string]bool{}
+	for _, u := range users {
+		if u.UnitID != nil && !seen[*u.UnitID] {
+			seen[*u.UnitID] = true
+			ids = append(ids, *u.UnitID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	tid, ok := tenant.IDFrom(ctx)
+	if !ok {
+		return core.ErrNoTenant
+	}
+	var rows []struct{ UnitID, Code, Name string }
+	err := database.From(ctx, r.db).Table("units").
+		Select("unit_id::text AS unit_id, code, name").
+		Where("tenant_id = ? AND unit_id IN ? AND deleted_at IS NULL", tid, ids).
+		Find(&rows).Error
+	if err != nil {
+		return fmt.Errorf("users: read units: %w", err)
+	}
+	byID := make(map[string]int, len(rows))
+	for i, row := range rows {
+		byID[row.UnitID] = i
+	}
+	for _, u := range users {
+		if u.UnitID == nil {
+			continue
+		}
+		if i, ok := byID[*u.UnitID]; ok {
+			code, name := rows[i].Code, rows[i].Name
+			u.UnitCode, u.UnitName = &code, &name
+		}
+	}
+	return nil
+}
+
+// userGroupRow is a row of user_groups.
+type userGroupRow struct {
+	ID       string `gorm:"column:user_group_id;primaryKey"`
+	TenantID string `gorm:"column:tenant_id"`
+	UserID   string `gorm:"column:user_id"`
+	GroupID  string `gorm:"column:group_id"`
+}
+
+func (userGroupRow) TableName() string { return "user_groups" }
+
+// fillExtraGroups sets ExtraGroups (never nil) on the given users, with one query for all of them.
+func (r *Repository) fillExtraGroups(ctx context.Context, users []*User) error {
+	ids := make([]string, 0, len(users))
+	byUser := make(map[string]*User, len(users))
+	for _, u := range users {
+		u.ExtraGroups = []GroupRef{}
+		ids = append(ids, u.ID)
+		byUser[u.ID] = u
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	tid, ok := tenant.IDFrom(ctx)
+	if !ok {
+		return core.ErrNoTenant
+	}
+	var rows []struct{ UserID, GroupID, Name string }
+	err := database.From(ctx, r.db).Raw(`
+		SELECT ug.user_id::text AS user_id, g.group_id::text AS group_id, g.name AS name
+		FROM user_groups ug
+		JOIN groups g ON g.tenant_id = ug.tenant_id AND g.group_id = ug.group_id AND g.deleted_at IS NULL
+		WHERE ug.tenant_id = ? AND ug.user_id IN ?
+		ORDER BY lower(g.name)`, tid, ids).Scan(&rows).Error
+	if err != nil {
+		return fmt.Errorf("users: read extra groups: %w", err)
+	}
+	for _, row := range rows {
+		// A group that is also the primary group is not shown as an extra one.
+		if u, ok := byUser[row.UserID]; ok && (u.GroupID == nil || *u.GroupID != row.GroupID) {
+			u.ExtraGroups = append(u.ExtraGroups, GroupRef{ID: row.GroupID, Name: row.Name})
+		}
+	}
+	return nil
+}
+
+// SetExtraGroups makes the extra groups of a user of the tenant exactly the given groups. Unknown or deleted
+// groups are refused with core.ErrInvalidInput and nothing changes. It runs inside the request transaction.
+func (r *Repository) SetExtraGroups(ctx context.Context, userID string, groupIDs []string) error {
+	tid, ok := tenant.IDFrom(ctx)
+	if !ok {
+		return core.ErrNoTenant
+	}
+	conn := database.From(ctx, r.db)
+	if len(groupIDs) > 0 {
+		var found int64
+		err := conn.Table("groups").
+			Where("tenant_id = ? AND group_id IN ? AND deleted_at IS NULL", tid, groupIDs).
+			Count(&found).Error
+		if err != nil {
+			return fmt.Errorf("users: check groups: %w", err)
+		}
+		if int(found) != len(groupIDs) {
+			return fmt.Errorf("%w: unknown group", core.ErrInvalidInput)
+		}
+	}
+	var err error
+	if len(groupIDs) == 0 {
+		err = conn.Exec("DELETE FROM user_groups WHERE tenant_id = ? AND user_id = ?", tid, userID).Error
+	} else {
+		err = conn.Exec("DELETE FROM user_groups WHERE tenant_id = ? AND user_id = ? AND group_id NOT IN ?",
+			tid, userID, groupIDs).Error
+	}
+	if err != nil {
+		return fmt.Errorf("users: remove extra groups: %w", err)
+	}
+	if len(groupIDs) == 0 {
+		return nil
+	}
+	rows := make([]userGroupRow, 0, len(groupIDs))
+	for _, id := range groupIDs {
+		rows = append(rows, userGroupRow{ID: idgen.New(), TenantID: tid, UserID: userID, GroupID: id})
+	}
+	err = conn.Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error
+	if err != nil {
+		return fmt.Errorf("users: add extra groups: %w", err)
+	}
+	return nil
+}
+
+// UnitCodeOf returns the code of a unit of the tenant in the context, or core.ErrNotFound.
+func (r *Repository) UnitCodeOf(ctx context.Context, unitID string) (string, error) {
+	tid, ok := tenant.IDFrom(ctx)
+	if !ok {
+		return "", core.ErrNoTenant
+	}
+	var rows []string
+	err := database.From(ctx, r.db).Table("units").
+		Where("tenant_id = ? AND unit_id = ? AND deleted_at IS NULL", tid, unitID).
+		Limit(1).Pluck("code", &rows).Error
+	if err != nil {
+		return "", fmt.Errorf("users: read unit: %w", err)
+	}
+	if len(rows) == 0 {
+		return "", core.ErrNotFound
+	}
+	return rows[0], nil
+}
+
+// ViewerOf tells what the user (the one making a request) may see in the user list: the group of the user and
+// whether the group limits the list to its own members. Only a group that says "tenant" lifts the limit, so a
+// user without a group, or with a group that is gone, sees only themselves. Same tenant as the context.
+func (r *Repository) ViewerOf(ctx context.Context, userID string) (Viewer, error) {
+	tid, ok := tenant.IDFrom(ctx)
+	if !ok {
+		return Viewer{}, core.ErrNoTenant
+	}
+	var row struct {
+		GroupID    *string
+		GroupRank  int
+		Visibility *string
+		UnitID     *string
+		UnitCode   *string
+	}
+	res := database.From(ctx, r.db).Table("users u").
+		Select("CASE WHEN g.group_id IS NULL THEN NULL ELSE u.group_id::text END AS group_id, u.group_rank AS group_rank, g.user_visibility AS visibility, CASE WHEN un.unit_id IS NULL THEN NULL ELSE u.unit_id::text END AS unit_id, un.code AS unit_code").
+		Joins("LEFT JOIN groups g ON g.group_id = u.group_id AND g.tenant_id = u.tenant_id AND g.deleted_at IS NULL").
+		Joins("LEFT JOIN units un ON un.unit_id = u.unit_id AND un.tenant_id = u.tenant_id AND un.deleted_at IS NULL").
+		Where("u.tenant_id = ? AND u.user_id = ? AND u.deleted_at IS NULL", tid, userID).
+		Limit(1).Scan(&row)
+	if res.Error != nil {
+		return Viewer{}, fmt.Errorf("users: read viewer: %w", res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return Viewer{}, core.ErrNotFound
+	}
+	// The widest visibility of all groups of the user wins (a person with two roles).
+	var visibilities []string
+	if row.Visibility != nil {
+		visibilities = append(visibilities, *row.Visibility)
+	}
+	var extra []string
+	err := database.From(ctx, r.db).Raw(`
+		SELECT g.user_visibility FROM user_groups ug
+		JOIN groups g ON g.tenant_id = ug.tenant_id AND g.group_id = ug.group_id AND g.deleted_at IS NULL
+		WHERE ug.tenant_id = ? AND ug.user_id = ?`, tid, userID).Scan(&extra).Error
+	if err != nil {
+		return Viewer{}, fmt.Errorf("users: read viewer groups: %w", err)
+	}
+	limited, byUnit := widestVisibility(append(visibilities, extra...))
+	v := Viewer{
+		UserID:  userID,
+		GroupID: row.GroupID,
+		Rank:    row.GroupRank,
+		Limited: limited,
+		ByUnit:  byUnit,
+		UnitID:  row.UnitID,
+	}
+	if row.UnitCode != nil {
+		v.UnitCode = *row.UnitCode
+	}
+	return v, nil
 }

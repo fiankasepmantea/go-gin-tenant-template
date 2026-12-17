@@ -85,6 +85,22 @@ printf '%s\n' "$PW" | tenantctl user create --tenant acme --username admin --ema
 routes, run `endpoint sync` and `group grant` again (grants are only added, never removed, by the CLI).
 To grant one endpoint: `--endpoint "GET /api/v1/groups"` (repeatable; the route pattern, not a URL).
 
+### Which users a group sees
+
+Permissions say what a group may call; `groups.user_visibility` says which users it sees in `/users`:
+`tenant` (default, every user of the tenant) or `group` (only the users of the own group). Set it when creating the
+group (`group create --visibility group`, or `user_visibility` in `POST /groups`) or later
+(`tenantctl group set-visibility --tenant acme --group kasir --visibility group`, or `PATCH /groups/:id`).
+Inside a `group` group the rank of the user (`users.group_rank`, `PATCH /users/:id` or
+`tenantctl user set-rank --tenant acme --username budi --rank 10`) adds a hierarchy: users see the users of the group
+of lower or equal rank, so a manager sees the staff and the staff does not see the manager.
+A user can also have extra groups (two roles, see `docs/users-api.md`): the endpoints they may call are the union of the grants of all their groups, and the widest `user_visibility` wins.
+A third value, `unit`, is for an organisation with a tree of units (see `docs/users-api.md`, "Units"): members see their own
+unit and every unit below it, never above or beside. Give `/units` (create, change, delete units) only to administrators,
+and run `tenantctl endpoint sync` after deploying so that the new routes exist.
+A group that is also allowed to edit groups can change its own setting, so give `PATCH /groups/:id` only to administrators.
+It never reaches across tenants: that is RLS and the tenant filter, and they come first. See `docs/users-api.md`.
+
 ## Managing permissions through the API
 
 These endpoints are protected by RBAC like everything else (the caller needs the permission to manage permissions):

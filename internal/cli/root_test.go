@@ -81,6 +81,13 @@ func TestProvisionCommandsRequireFlags(t *testing.T) {
 		{"group", "create", "--tenant", "acme"},
 		{"group", "grant", "--tenant", "acme"},
 		{"user", "set-group", "--tenant", "acme", "--username", "u"},
+		{"user", "set-rank", "--tenant", "acme", "--username", "u"},
+		{"user", "set-unit", "--tenant", "acme", "--username", "u"},
+		{"user", "add-group", "--tenant", "acme", "--username", "u"},
+		{"user", "remove-group", "--tenant", "acme", "--group", "g"},
+		{"unit", "create", "--tenant", "acme", "--code", "1"},
+		{"group", "set-visibility", "--tenant", "acme", "--group", "kasir"},
+		{"demo", "seed"}, // no --password-stdin
 	} {
 		cmd := NewRootCmd()
 		cmd.SetOut(&bytes.Buffer{})

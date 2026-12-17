@@ -5,7 +5,7 @@ created with the CLI (`tenantctl user create`).
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/users` | list users (filters `username`, `email`, `name`, `is_active`, `group_id`; sort `username`, `email`, `name`, `created_at`; `page`, `per_page`, `from`, `to`) |
+| GET | `/users` | list users, each with `group_name` (filters `username`, `email`, `name`, `is_active`, `group_id`; sort `username`, `email`, `name`, `created_at`; `page`, `per_page`, `from`, `to`) |
 | GET | `/users/:id` | one user |
 | POST | `/users` | create a user: `username`, `email`, `name`, `password` (at least 10 characters), `group_id` (optional), `is_active` (default true) |
 | PATCH | `/users/:id` | change `email`, `name`, `group_id` (`""` removes the user from the group), `is_active` |
@@ -17,6 +17,42 @@ created with the CLI (`tenantctl user create`).
 - **Tenant isolation**: the tenant comes from the token, not from the request. The repository applies the tenant
   filter and PostgreSQL RLS enforces it again. Users of other tenants are invisible (404). Platform admins never
   show up.
+- **Who sees which users**: a group has `user_visibility`. With `tenant` (the default) its members see every user of
+  the tenant. With `group` they see only the users of their own group (and themselves). Users of other tenants are
+  never visible, whatever the value. A member of a `group` group who asks for a user outside the group gets 404 (as if
+  it did not exist) on get, patch, delete and password; cannot move a user to another group or out of the group (403);
+  creates users only in the own group (a `group_id` of another group is 403, none means the own group); and cannot
+  import (403). A `group_id` filter in the list cannot widen the list. A user without a group sees only themselves.
+- **Hierarchy inside a group**: a user has `group_rank` (0-1000, default 0). In a group with `user_visibility` `group`,
+  a user sees the users of their group whose rank is lower or equal to their own: a manager (rank 10) sees the staff
+  (rank 1), the staff does not see the manager, and equal ranks see each other. Everyone starts at 0, so nothing
+  changes until ranks are set. The rule is the same as above for everything else: a user above your rank is 404 on get,
+  patch, delete and password. Nobody can give a rank above their own (403), so a user cannot lift themselves or a
+  colleague. An administrator whose group shows the whole tenant has no such limit. With `tenant` visibility the rank
+  has no effect.
+- **Units (one tenant per organisation)**: an organisation such as Mabes Polri is one tenant, and its structure is a
+  tree of units inside it. A unit has a `code` of 1-30 digits and a `name` (`/api/v1/units`, administrators only: the
+  list is not filtered). The code builds the tree and never changes: `123` is below `1`, `12345` is below `123`, and
+  `124` is beside `123`. A user has `unit_id` (the response also carries `unit_code` and `unit_name`). In a group with
+  `user_visibility` `unit`, a user sees the users of the own unit with a rank up to their own, and every user of the
+  units below; never the units above or beside, and never another tenant. Get, patch, delete and password of a user
+  outside that answer 404. A user can create users only in the own unit or below (none means the own unit), can move
+  a user only to the own unit or below, and cannot remove a user from every unit (403 outside your unit). The group of
+  a new user is the group of the creator. The rank cap above applies only to users who end up in the own unit; users
+  of a unit below may have any rank. A user of a unit group can see the users below but change (edit, delete, reset the password of) only those of their own group (403 otherwise), so a commander cannot touch an administrator who sits in a unit below. Import is refused (403). A unit that has users or units below cannot be deleted
+  (409). A user without a unit sees only themselves. The tree starts at the top unit of the organisation (a ministry
+  above it would need shorter codes and is not modelled).
+- **Two roles (extra groups)**: `group_id` is the primary group. `extra_group_ids` (at most 20) gives a person more
+  groups, and the response lists them as `extra_groups` (`group_id` and `name`). The permissions of all groups add
+  up (an endpoint is allowed when any group of the user is granted it). The list of users a person sees follows the
+  widest `user_visibility` of all their groups (`tenant` beats `unit`, which beats `group`); in a group with
+  visibility `group`, the primary group decides which group is shown, and `group_rank` is the level in the primary
+  group. On `PATCH`, `extra_group_ids` replaces the list, an empty list removes all of them, and leaving it out keeps
+  them. Only a user who sees the whole tenant can change extra groups (403 otherwise; sending them back unchanged is
+  fine), because they hand out permissions. An unknown group answers 400. A group that is still the primary or an
+  extra group of someone cannot be deleted (409). A change of the groups is seen by the authorization cache within
+  30 seconds. Move someone for good with `group_id`; add a second role with `extra_group_ids`.
+- `group_name` is the name of the group of the user (`null`: no group). It is read for the tenant in the context only.
 - **Passwords** are never returned. A new password must pass the same policy as a password change (at least 10 and
   at most 1024 characters) and is hashed with argon2id.
 - Deactivating (`is_active=false`), deleting, or setting a new password **ends all sessions** of that user

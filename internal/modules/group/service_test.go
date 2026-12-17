@@ -65,3 +65,26 @@ func TestService_DeleteRefusesAGroupWithUsers(t *testing.T) {
 		t.Fatalf("an empty group: err = %v, deleted = %v", err, f.deleted)
 	}
 }
+
+func TestService_CreateDefaultsUserVisibilityToTenant(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"empty becomes tenant", "", VisibilityTenant},
+		{"tenant is kept", VisibilityTenant, VisibilityTenant},
+		{"group is kept", VisibilityGroup, VisibilityGroup},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeStore{}
+			if err := NewService(f).Create(context.Background(), &Group{Name: "kasir", UserVisibility: tc.in}); err != nil {
+				t.Fatal(err)
+			}
+			if f.created.UserVisibility != tc.want {
+				t.Errorf("user_visibility = %q, want %q", f.created.UserVisibility, tc.want)
+			}
+		})
+	}
+}

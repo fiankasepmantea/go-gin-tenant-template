@@ -29,6 +29,9 @@ func NewService(store Store) *Service { return &Service{store: store} }
 // spaces around it would be a different group that looks the same.
 func (s *Service) Create(ctx context.Context, g *Group) error {
 	g.Name = strings.TrimSpace(g.Name)
+	if g.UserVisibility == "" {
+		g.UserVisibility = VisibilityTenant
+	}
 	return s.store.Create(ctx, g)
 }
 

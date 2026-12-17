@@ -16,6 +16,7 @@ import (
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/group"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/rbac"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/session"
+	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/unit"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/user"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/auth"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/database"
@@ -68,6 +69,7 @@ func Modules(d Deps) []rest.Module {
 		auth,
 		group.NewHandler(group.NewService(group.NewRepository(d.DB)), chain...),
 		userModule(d, chain),
+		unit.NewHandler(unit.NewService(unit.NewRepository(d.DB)), chain...),
 		rbac.NewHandler(rbacSvc, group.NewRepository(d.DB), rbac.NewRepository(d.DB), chain...),
 		file.NewHandler(files, chain...),
 		appversion.NewHandler(appversion.NewService(appversion.NewRepository(d.DB), d.Storage, appversion.Options{MaxPackageBytes: d.MaxAPK, Log: d.Log}), chain...),

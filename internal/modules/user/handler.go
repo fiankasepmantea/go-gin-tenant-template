@@ -14,19 +14,27 @@ import (
 )
 
 type createInput struct {
-	Username string  `json:"username" binding:"required,min=3,max=64"`
-	Email    string  `json:"email" binding:"required,email,max=254"`
-	Name     string  `json:"name" binding:"required,max=100"`
-	Password string  `json:"password" binding:"required"`
-	GroupID  *string `json:"group_id" binding:"omitempty,uuid"`
-	IsActive *bool   `json:"is_active"` // default true
+	Username  string  `json:"username" binding:"required,min=3,max=64"`
+	Email     string  `json:"email" binding:"required,email,max=254"`
+	Name      string  `json:"name" binding:"required,max=100"`
+	Password  string  `json:"password" binding:"required"`
+	GroupID   *string `json:"group_id" binding:"omitempty,uuid"`
+	GroupRank *int    `json:"group_rank" binding:"omitempty,min=0,max=1000"` // default 0
+	UnitID    *string `json:"unit_id" binding:"omitempty,uuid"`
+	// ExtraGroupIDs: more groups for a person with two roles (their permissions add up). At most 20.
+	ExtraGroupIDs []string `json:"extra_group_ids" binding:"omitempty,max=20,dive,uuid"`
+	IsActive      *bool    `json:"is_active"` // default true
 }
 
 type updateInput struct { // pointers: nil means "not sent"
-	Email    *string `json:"email" binding:"omitempty,email,max=254"`
-	Name     *string `json:"name" binding:"omitempty,min=1,max=100"`
-	GroupID  *string `json:"group_id" binding:"omitempty,uuid|eq="` // "" removes the user from the group
-	IsActive *bool   `json:"is_active"`
+	Email     *string `json:"email" binding:"omitempty,email,max=254"`
+	Name      *string `json:"name" binding:"omitempty,min=1,max=100"`
+	GroupID   *string `json:"group_id" binding:"omitempty,uuid|eq="` // "" removes the user from the group
+	GroupRank *int    `json:"group_rank" binding:"omitempty,min=0,max=1000"`
+	UnitID    *string `json:"unit_id" binding:"omitempty,uuid|eq="` // "" removes the user from the unit
+	// ExtraGroupIDs replaces the extra groups; absent leaves them as they are, [] removes them all.
+	ExtraGroupIDs []string `json:"extra_group_ids" binding:"omitempty,max=20,dive,uuid"`
+	IsActive      *bool    `json:"is_active"`
 }
 
 type passwordInput struct {
@@ -49,7 +57,7 @@ func NewHandler(svc *Service, imp *Importer, mw ...gin.HandlerFunc) *Handler {
 }
 
 var userPolicy = request.ListPolicy{
-	Filterable: []string{"username", "email", "name", "is_active", "group_id"},
+	Filterable: []string{"username", "email", "name", "is_active", "group_id", "unit_id"},
 	Sortable:   []string{"username", "email", "name", "created_at"},
 }
 
@@ -85,7 +93,7 @@ func (h *Handler) Document(d *openapi.Doc) {
 	d.Add(openapi.Op{Method: "GET", Path: h.base, Summary: "List users of the tenant", Tag: tag, Result: u, Kind: openapi.List, Query: q})
 	d.Add(openapi.Op{Method: "GET", Path: h.base + "/:id", Summary: "Get a user", Tag: tag, Result: u})
 	d.Add(openapi.Op{Method: "POST", Path: h.base, Summary: "Create a user in the tenant", Tag: tag, Body: createInput{}, Result: u, Status: 201})
-	d.Add(openapi.Op{Method: "PATCH", Path: h.base + "/:id", Summary: "Change a user (send only what changes; group_id \"\" removes the group). Deactivating ends the sessions", Tag: tag, Body: updateInput{}, Result: u})
+	d.Add(openapi.Op{Method: "PATCH", Path: h.base + "/:id", Summary: "Change a user (send only what changes; group_id \"\" removes the group; group_rank is 0-1000; unit_id \"\" removes the unit; extra_group_ids replaces the extra groups of a person with two roles). Deactivating ends the sessions", Tag: tag, Body: updateInput{}, Result: u})
 	d.Add(openapi.Op{Method: "DELETE", Path: h.base + "/:id", Summary: "Delete a user and end the sessions", Tag: tag, Kind: openapi.Message})
 	d.Add(openapi.Op{Method: "GET", Path: h.base + "/import/template", Summary: "Download the .xlsx template for importing users", Tag: tag, Binary: true})
 	d.Add(openapi.Op{Method: "POST", Path: h.base + "/import", Tag: tag, Result: ImportResult{}, Status: 200,
@@ -100,7 +108,7 @@ func (h *Handler) list(c *gin.Context) {
 		response.Fail(c, err)
 		return
 	}
-	page, err := h.svc.List(c.Request.Context(), params)
+	page, err := h.svc.ListVisible(c.Request.Context(), h.actor(c), params)
 	if err != nil {
 		h.fail(c, err)
 		return
@@ -113,7 +121,7 @@ func (h *Handler) get(c *gin.Context) {
 	if !ok {
 		return
 	}
-	u, err := h.svc.GetByID(c.Request.Context(), id)
+	u, err := h.svc.GetVisible(c.Request.Context(), h.actor(c), id)
 	if err != nil {
 		h.fail(c, err)
 		return
@@ -126,10 +134,16 @@ func (h *Handler) create(c *gin.Context) {
 	if !request.BindJSON(c, &in, 0) {
 		return
 	}
-	u, err := h.svc.Create(c.Request.Context(), CreateInput(in))
+	ctx := c.Request.Context()
+	u, err := h.svc.CreateAs(ctx, h.actor(c), CreateInput(in))
 	if err != nil {
 		h.fail(c, err)
 		return
+	}
+	if u.GroupID != nil || u.UnitID != nil || len(in.ExtraGroupIDs) > 0 { // the response carries group_name and unit_name, like the list
+		if full, err := h.svc.GetByID(ctx, u.ID); err == nil {
+			u = full
+		}
 	}
 	response.Created(c, u)
 }
@@ -172,7 +186,7 @@ func (h *Handler) setPassword(c *gin.Context) {
 	if !request.BindJSON(c, &in, 0) {
 		return
 	}
-	if err := h.svc.SetPassword(c.Request.Context(), id, in.Password); err != nil {
+	if err := h.svc.SetPasswordAs(c.Request.Context(), h.actor(c), id, in.Password); err != nil {
 		h.fail(c, err)
 		return
 	}
@@ -192,6 +206,12 @@ func (h *Handler) fail(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, ErrOwnAccount):
 		response.Abort(c, response.CodeForbidden, "You cannot deactivate or delete your own account.")
+	case errors.Is(err, ErrOutsideGroup):
+		response.Abort(c, response.CodeForbidden, "You can only manage users of your own group.")
+	case errors.Is(err, ErrOutsideUnit):
+		response.Abort(c, response.CodeForbidden, "You can only manage users of your own unit and the units below it.")
+	case errors.Is(err, ErrAboveRank):
+		response.Abort(c, response.CodeForbidden, "You cannot give a rank above your own.")
 	case errors.Is(err, ErrWeakPassword):
 		rule, msg := "min", "The password is too short."
 		if errors.Is(err, password.ErrTooLong) {

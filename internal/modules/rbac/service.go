@@ -170,17 +170,24 @@ func (s *Service) Authorize(ctx context.Context, claims *auth.Claims, method, ro
 		if ep.IsPublic {
 			return deny(auth.VerdictAllowed, ReasonPublic)
 		}
-		if acc.GroupID == nil {
+		groups := acc.ExtraGroupIDs
+		if acc.GroupID != nil {
+			groups = append([]string{*acc.GroupID}, groups...)
+		}
+		if len(groups) == 0 {
 			return deny(auth.VerdictForbidden, ReasonNoGroup)
 		}
-		granted, err := s.grants(ctx, claims.TenantID, *acc.GroupID)
-		if err != nil {
-			return auth.Decision{}, fmt.Errorf("rbac: load grants: %w", err)
+		// Any group of the user that is granted the endpoint is enough.
+		for _, g := range groups {
+			granted, err := s.grants(ctx, claims.TenantID, g)
+			if err != nil {
+				return auth.Decision{}, fmt.Errorf("rbac: load grants: %w", err)
+			}
+			if _, ok := granted[ep.ID]; ok {
+				return deny(auth.VerdictAllowed, ReasonAllowed)
+			}
 		}
-		if _, ok := granted[ep.ID]; !ok {
-			return deny(auth.VerdictForbidden, ReasonNotGranted)
-		}
-		return deny(auth.VerdictAllowed, ReasonAllowed)
+		return deny(auth.VerdictForbidden, ReasonNotGranted)
 	}
 	return deny(auth.VerdictForbidden, ReasonWrongLevel)
 }
@@ -217,7 +224,7 @@ func (s *Service) InvalidateGroup(tenantID, groupID string) {
 	s.grantCache.Delete(groupKey{tenantID, groupID})
 }
 
-// InvalidateUser makes a change of a user's group or active flag visible at once in this process.
+// InvalidateUser makes a change of a user's groups or active flag visible at once in this process.
 func (s *Service) InvalidateUser(tenantID, userID string) {
 	s.userCache.Delete(userKey{tenantID, userID})
 }

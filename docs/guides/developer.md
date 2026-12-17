@@ -148,4 +148,6 @@ Source: `CLAUDE.md` / `AGENTS.md`.
 
 ## 10. Reference documents
 
+Showing the template to a client: `docs/guides/demo.md` (`tenantctl demo seed`).
+
 `docs/architecture.md`, `multi-tenancy.md`, `rbac.md`, `authentication.md`, `http-api.md`, `generator.md`, `files.md`, `attachments.md`, `app-versions.md`, `users-api.md`, `users-import.md`, `database-per-tenant.md`, `grpc.md`, `observability.md`, `openapi.md`, `environments.md`, `libraries.md`, and `docs/adr/` for the reasons behind big decisions (ADR 0001 initial decisions, ADR 0002 platform admin and app version).

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/mail"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -16,6 +17,7 @@ import (
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/group"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/rbac"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/tenant"
+	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/unit"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/user"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/auth"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/database"
@@ -35,6 +37,7 @@ type Provisioner struct {
 	tenants *tenant.Repository
 	users   *user.Repository
 	groups  *group.Repository
+	units   *unit.Repository
 	eps     *endpoint.Repository
 	rbac    *rbac.Repository
 	router  *database.Router // nil: every tenant is in db
@@ -46,7 +49,7 @@ func NewProvisioner(db *gorm.DB, hasher *password.Hasher) *Provisioner {
 	return &Provisioner{
 		db: db, hasher: hasher,
 		tenants: tenant.NewRepository(db), users: user.NewRepository(db),
-		groups: group.NewRepository(db), eps: endpoint.NewRepository(db), rbac: rbac.NewRepository(db),
+		groups: group.NewRepository(db), units: unit.NewRepository(db), eps: endpoint.NewRepository(db), rbac: rbac.NewRepository(db),
 	}
 }
 
@@ -312,16 +315,38 @@ func (p *Provisioner) tenantByCode(ctx context.Context, tenantCode string) (cont
 }
 
 // CreateGroup creates a group (a role) in the tenant. A new group has no permissions: see GrantEndpoints.
+// Its members see every user of the tenant; see CreateGroupWith to limit that.
 func (p *Provisioner) CreateGroup(ctx context.Context, tenantCode, name, description string) (*group.Group, error) {
+	return p.CreateGroupWith(ctx, tenantCode, name, description, group.VisibilityTenant)
+}
+
+// checkVisibility accepts the values of groups.user_visibility; empty means "tenant".
+func checkVisibility(v string) (string, error) {
+	switch v {
+	case "", group.VisibilityTenant:
+		return group.VisibilityTenant, nil
+	case group.VisibilityGroup, group.VisibilityUnit:
+		return v, nil
+	}
+	return "", fmt.Errorf("visibility must be %q, %q or %q", group.VisibilityTenant, group.VisibilityGroup, group.VisibilityUnit)
+}
+
+// CreateGroupWith is CreateGroup with the user visibility: "tenant" (members see every user of the tenant) or
+// "group" (members see only the users of their own group).
+func (p *Provisioner) CreateGroupWith(ctx context.Context, tenantCode, name, description, visibility string) (*group.Group, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || len(name) > 100 {
 		return nil, errors.New("group name must be 1-100 characters")
 	}
-	ctx, err := p.tenantByCode(ctx, tenantCode)
+	visibility, err := checkVisibility(visibility)
 	if err != nil {
 		return nil, err
 	}
-	g := &group.Group{Name: name, Description: description}
+	ctx, err = p.tenantByCode(ctx, tenantCode)
+	if err != nil {
+		return nil, err
+	}
+	g := &group.Group{Name: name, Description: description, UserVisibility: visibility}
 	err = p.tx(ctx, auth.LevelTenant, func(ctx context.Context) error {
 		return p.groups.Create(ctx, g)
 	})
@@ -329,6 +354,50 @@ func (p *Provisioner) CreateGroup(ctx context.Context, tenantCode, name, descrip
 		return nil, conflictOr(err, "group "+name+" in this tenant")
 	}
 	return g, nil
+}
+
+// SetGroupVisibility changes which users the members of an existing group see in the user list.
+func (p *Provisioner) SetGroupVisibility(ctx context.Context, tenantCode, groupName, visibility string) error {
+	visibility, err := checkVisibility(visibility)
+	if err != nil {
+		return err
+	}
+	ctx, err = p.tenantByCode(ctx, tenantCode)
+	if err != nil {
+		return err
+	}
+	return p.tx(ctx, auth.LevelTenant, func(ctx context.Context) error {
+		g, err := p.groups.FindByName(ctx, groupName)
+		if errors.Is(err, core.ErrNotFound) {
+			return fmt.Errorf("group %q does not exist in this tenant", groupName)
+		}
+		if err != nil {
+			return err
+		}
+		return p.groups.Update(ctx, g.ID, map[string]any{"user_visibility": visibility})
+	})
+}
+
+// SetUserRank sets the rank of a user inside the group (0-1000). In a group whose user_visibility is "group", a
+// user sees the users of the group with a lower or equal rank.
+func (p *Provisioner) SetUserRank(ctx context.Context, tenantCode, username string, rank int) error {
+	if rank < 0 || rank > 1000 {
+		return errors.New("rank must be between 0 and 1000")
+	}
+	ctx, err := p.tenantByCode(ctx, tenantCode)
+	if err != nil {
+		return err
+	}
+	return p.tx(ctx, auth.LevelTenant, func(ctx context.Context) error {
+		u, err := p.users.FindByUsername(ctx, username)
+		if errors.Is(err, core.ErrNotFound) {
+			return fmt.Errorf("user %q does not exist in this tenant", username)
+		}
+		if err != nil {
+			return err
+		}
+		return p.users.Update(ctx, u.ID, map[string]any{"group_rank": rank})
+	})
 }
 
 // SetUserGroup puts a user of the tenant into a group of the same tenant.
@@ -353,6 +422,103 @@ func (p *Provisioner) SetUserGroup(ctx context.Context, tenantCode, username, gr
 			return err
 		}
 		return p.users.Update(ctx, u.ID, map[string]any{"group_id": g.ID})
+	})
+}
+
+// AddUserGroup gives a user one more group (a person with two roles). The primary group stays as it is; the
+// permissions of all groups add up, and the widest visibility wins. Adding a group the user has is not an error.
+func (p *Provisioner) AddUserGroup(ctx context.Context, tenantCode, username, groupName string) error {
+	return p.changeExtraGroup(ctx, tenantCode, username, groupName, true)
+}
+
+// RemoveUserGroup takes an extra group away from a user. The primary group is changed with SetUserGroup.
+func (p *Provisioner) RemoveUserGroup(ctx context.Context, tenantCode, username, groupName string) error {
+	return p.changeExtraGroup(ctx, tenantCode, username, groupName, false)
+}
+
+func (p *Provisioner) changeExtraGroup(ctx context.Context, tenantCode, username, groupName string, add bool) error {
+	ctx, err := p.tenantByCode(ctx, tenantCode)
+	if err != nil {
+		return err
+	}
+	return p.tx(ctx, auth.LevelTenant, func(ctx context.Context) error {
+		g, err := p.groups.FindByName(ctx, groupName)
+		if errors.Is(err, core.ErrNotFound) {
+			return fmt.Errorf("group %q does not exist in this tenant", groupName)
+		}
+		if err != nil {
+			return err
+		}
+		found, err := p.users.FindByUsername(ctx, username)
+		if errors.Is(err, core.ErrNotFound) {
+			return fmt.Errorf("user %q does not exist in this tenant", username)
+		}
+		if err != nil {
+			return err
+		}
+		u, err := p.users.GetByID(ctx, found.ID) // with the extra groups
+		if err != nil {
+			return err
+		}
+		if add && u.GroupID != nil && *u.GroupID == g.ID {
+			return fmt.Errorf("group %q is already the primary group of %q", groupName, username)
+		}
+		ids := make([]string, 0, len(u.ExtraGroups)+1)
+		for _, e := range u.ExtraGroups {
+			if add || e.ID != g.ID {
+				ids = append(ids, e.ID)
+			}
+		}
+		if add && !slices.Contains(ids, g.ID) {
+			ids = append(ids, g.ID)
+		}
+		return p.users.SetExtraGroups(ctx, u.ID, ids)
+	})
+}
+
+// CreateUnit creates a unit of the tenant. The code is digits only and builds the tree: the unit "12345" is
+// below the unit "123", which is below "1". It never changes afterwards.
+func (p *Provisioner) CreateUnit(ctx context.Context, tenantCode, code, name string) (*unit.Unit, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 150 {
+		return nil, errors.New("unit name must be 1-150 characters")
+	}
+	ctx, err := p.tenantByCode(ctx, tenantCode)
+	if err != nil {
+		return nil, err
+	}
+	u := &unit.Unit{Code: code, Name: name}
+	err = p.tx(ctx, auth.LevelTenant, func(ctx context.Context) error {
+		return unit.NewService(p.units).Create(ctx, u)
+	})
+	if err != nil {
+		return nil, conflictOr(err, "unit "+strings.TrimSpace(code)+" in this tenant")
+	}
+	return u, nil
+}
+
+// SetUserUnit puts a user of the tenant into the unit with the given code of the same tenant.
+func (p *Provisioner) SetUserUnit(ctx context.Context, tenantCode, username, unitCode string) error {
+	ctx, err := p.tenantByCode(ctx, tenantCode)
+	if err != nil {
+		return err
+	}
+	return p.tx(ctx, auth.LevelTenant, func(ctx context.Context) error {
+		un, err := p.units.FindByCode(ctx, strings.TrimSpace(unitCode))
+		if errors.Is(err, core.ErrNotFound) {
+			return fmt.Errorf("unit %q does not exist in this tenant", unitCode)
+		}
+		if err != nil {
+			return err
+		}
+		u, err := p.users.FindByUsername(ctx, username)
+		if errors.Is(err, core.ErrNotFound) {
+			return fmt.Errorf("user %q does not exist in this tenant", username)
+		}
+		if err != nil {
+			return err
+		}
+		return p.users.Update(ctx, u.ID, map[string]any{"unit_id": un.ID})
 	})
 }
 

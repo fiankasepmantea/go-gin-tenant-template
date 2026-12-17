@@ -104,7 +104,7 @@ A group is a role (e.g. `admin`, `cashier`). Permissions are given to a **group*
 
 | Action | Request |
 |---|---|
-| List/create/update/delete groups | `/api/v1/groups` (fields `name`, `description`) |
+| List/create/update/delete groups | `/api/v1/groups` (fields `name`, `description`, `user_visibility`) |
 | See grantable permissions | `GET /api/v1/rbac/endpoints` |
 | See a group's permissions | `GET /api/v1/groups/:id/permissions` |
 | Replace a group's permissions | `PUT /api/v1/groups/:id/permissions` body `{"endpoint_ids":["<uuid>",...]}` |
@@ -114,6 +114,10 @@ Notes:
 - `PUT` **replaces the whole list**. Send the complete list you want; `[]` revokes everything.
 - An unknown id gives 422 and nothing changes.
 - Changes take effect within seconds (caches of up to 30 seconds in some cases).
+- `user_visibility` decides which users the members of the group see in the user list: `tenant` (everyone in your tenant, the default) or `group` (only the users of their own group). Users of another tenant are never shown. Set `group` for roles such as `cashier` that should not see the whole company.
+- `group_rank` (0-1000, in `/api/v1/users`) is the level of a user in the group. In a group set to `group`, a user sees the users of the group of lower or equal level: give the manager 10 and the staff 1, and the manager sees the staff while the staff does not see the manager. People of the same level see each other. Nobody can give a level above their own.
+- `user_visibility` `unit` is for an organisation with a tree of units (`/api/v1/units`, administrators only): members see their own unit and every unit below it, never above or beside. The code of a unit is digits only and never changes; `123` is below `1`, and `12345` is below `123`. Give `/units` only to administrators.
+- A person with two roles gets one primary group and extra groups (`extra_group_ids`, or `tenantctl user add-group` / `remove-group`). The permissions of all their groups add up and the widest visibility wins. Only an administrator who sees the whole tenant can change extra groups. To move someone for good, change the primary group.
 - A group that still has users cannot be deleted (409 `conflict`). Move or delete its users first.
 - Be careful with your own group: do not revoke the permission to manage permissions from the group you use.
 - New features from later releases are not granted to groups automatically; the service provider will tell you, or you grant them with the `PUT` above.

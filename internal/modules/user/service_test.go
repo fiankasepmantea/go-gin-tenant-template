@@ -9,6 +9,7 @@ import (
 
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/core"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/password"
+	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/tenant"
 )
 
 type fakeStore struct {
@@ -16,14 +17,36 @@ type fakeStore struct {
 	changed map[string]any
 	deleted string
 	err     error
+	listed  core.ListParams
+	viewer  Viewer            // what ViewerOf returns; the zero value sees everyone
+	users   map[string]*User  // GetByID returns these; any other id gives a plain active user
+	units   map[string]string // unit id -> code, for UnitCodeOf
+	extra   []string          // what SetExtraGroups was last given
+	extraOn bool              // SetExtraGroups was called
+}
+
+func (f *fakeStore) SetExtraGroups(_ context.Context, _ string, ids []string) error {
+	f.extra, f.extraOn = ids, true
+	return f.err
 }
 
 func (f *fakeStore) Create(_ context.Context, e *User) error { f.created = e; return f.err }
 func (f *fakeStore) GetByID(_ context.Context, id string) (*User, error) {
+	if u, ok := f.users[id]; ok {
+		return u, f.err
+	}
 	return &User{ID: id, IsActive: true}, f.err
 }
-func (f *fakeStore) List(context.Context, core.ListParams) (core.Page[User], error) {
+func (f *fakeStore) List(_ context.Context, p core.ListParams) (core.Page[User], error) {
+	f.listed = p
 	return core.Page[User]{}, nil
+}
+func (f *fakeStore) ViewerOf(context.Context, string) (Viewer, error) { return f.viewer, nil }
+func (f *fakeStore) UnitCodeOf(_ context.Context, id string) (string, error) {
+	if code, ok := f.units[id]; ok {
+		return code, nil
+	}
+	return "", core.ErrNotFound
 }
 func (f *fakeStore) Update(_ context.Context, _ string, fields map[string]any) error {
 	f.changed = fields
@@ -147,4 +170,541 @@ func TestService_StoreErrorsPass(t *testing.T) {
 	if err := s.Delete(context.Background(), "a", "b"); !errors.Is(err, core.ErrNotFound) || len(se.revoked) != 0 {
 		t.Fatalf("a failed delete must not revoke: %v %v", err, se.revoked)
 	}
+}
+
+func strp(s string) *string { return &s }
+
+func TestService_ListVisible(t *testing.T) {
+	tests := []struct {
+		name   string
+		viewer Viewer
+		in     []core.Filter
+		want   []core.Filter
+	}{
+		{"not limited: filters untouched", Viewer{UserID: "me"}, []core.Filter{{Column: "name", Value: "a"}}, []core.Filter{{Column: "name", Value: "a"}}},
+		{"limited: own group added", Viewer{UserID: "me", GroupID: strp("g1"), Limited: true}, nil,
+			[]core.Filter{{Column: "group_id", Value: "g1"}, {Column: "group_rank", Value: 0, AtMost: true}}},
+		{"limited: a manager sees up to the own rank", Viewer{UserID: "me", GroupID: strp("g1"), Rank: 10, Limited: true}, nil,
+			[]core.Filter{{Column: "group_id", Value: "g1"}, {Column: "group_rank", Value: 10, AtMost: true}}},
+		{"limited: a group_id of the client is replaced", Viewer{UserID: "me", GroupID: strp("g1"), Limited: true},
+			[]core.Filter{{Column: "group_id", Value: "g2"}, {Column: "name", Value: "a"}},
+			[]core.Filter{{Column: "name", Value: "a"}, {Column: "group_id", Value: "g1"}, {Column: "group_rank", Value: 0, AtMost: true}}},
+		{"limited without a group: only me", Viewer{UserID: "me", Limited: true}, []core.Filter{{Column: "user_id", Value: "other"}},
+			[]core.Filter{{Column: "user_id", Value: "me"}}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s, st, _ := newSvc()
+			st.viewer = tc.viewer
+			if _, err := s.ListVisible(context.Background(), "me", core.ListParams{Filters: tc.in}); err != nil {
+				t.Fatal(err)
+			}
+			if len(st.listed.Filters) != len(tc.want) {
+				t.Fatalf("filters = %+v, want %+v", st.listed.Filters, tc.want)
+			}
+			for i, f := range tc.want {
+				if st.listed.Filters[i] != f {
+					t.Errorf("filter %d = %+v, want %+v", i, st.listed.Filters[i], f)
+				}
+			}
+		})
+	}
+}
+
+func TestService_LimitedViewer(t *testing.T) {
+	ctx := context.Background()
+	mine, other := strp("g1"), strp("g2")
+	setup := func() (*Service, *fakeStore) {
+		s, st, _ := newSvc()
+		st.viewer = Viewer{UserID: "me", GroupID: mine, Limited: true}
+		st.users = map[string]*User{
+			"mate":     {ID: "mate", GroupID: mine},
+			"stranger": {ID: "stranger", GroupID: other},
+			"nogroup":  {ID: "nogroup"},
+		}
+		return s, st
+	}
+
+	t.Run("get: same group and self are visible, others are not found", func(t *testing.T) {
+		s, _ := setup()
+		for _, id := range []string{"mate", "me"} {
+			if _, err := s.GetVisible(ctx, "me", id); err != nil {
+				t.Errorf("%s: %v", id, err)
+			}
+		}
+		for _, id := range []string{"stranger", "nogroup"} {
+			if _, err := s.GetVisible(ctx, "me", id); !errors.Is(err, core.ErrNotFound) {
+				t.Errorf("%s: err = %v, want ErrNotFound", id, err)
+			}
+		}
+	})
+
+	t.Run("update and delete: only users of the own group", func(t *testing.T) {
+		s, st := setup()
+		on := true
+		if _, err := s.Update(ctx, "me", "mate", Changes{IsActive: &on}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Update(ctx, "me", "stranger", Changes{IsActive: &on}); !errors.Is(err, core.ErrNotFound) {
+			t.Fatalf("update stranger: %v", err)
+		}
+		if err := s.Delete(ctx, "me", "stranger"); !errors.Is(err, core.ErrNotFound) || st.deleted != "" {
+			t.Fatalf("delete stranger: %v (deleted %q)", err, st.deleted)
+		}
+		if err := s.Delete(ctx, "me", "mate"); err != nil || st.deleted != "mate" {
+			t.Fatalf("delete mate: %v", err)
+		}
+	})
+
+	t.Run("update: no moving to another group or out of the group", func(t *testing.T) {
+		s, _ := setup()
+		for _, g := range []string{"g2", ""} {
+			if _, err := s.Update(ctx, "me", "mate", Changes{GroupID: strp(g)}); !errors.Is(err, ErrOutsideGroup) {
+				t.Errorf("group %q: err = %v, want ErrOutsideGroup", g, err)
+			}
+		}
+		if _, err := s.Update(ctx, "me", "mate", Changes{GroupID: mine}); err != nil {
+			t.Errorf("own group: %v", err)
+		}
+	})
+
+	t.Run("update: sending the group the user has now is not a move", func(t *testing.T) {
+		s, st := setup()
+		st.viewer = Viewer{UserID: "me", Limited: true} // no group of their own
+		st.users["me"] = &User{ID: "me"}
+		if _, err := s.Update(ctx, "me", "me", Changes{GroupID: strp("")}); err != nil {
+			t.Errorf("own profile, still no group: %v", err)
+		}
+		st.viewer = Viewer{UserID: "me", GroupID: mine, Limited: true}
+		st.users["mate"] = &User{ID: "mate", GroupID: mine}
+		if _, err := s.Update(ctx, "me", "mate", Changes{GroupID: strp("g1")}); err != nil {
+			t.Errorf("same group sent back: %v", err)
+		}
+	})
+
+	t.Run("create: always in the own group", func(t *testing.T) {
+		s, st := setup()
+		in := CreateInput{Username: "new", Password: "a-long-enough-password"}
+		u, err := s.CreateAs(ctx, "me", in)
+		if err != nil || u.GroupID == nil || *u.GroupID != "g1" || st.created != u {
+			t.Fatalf("no group sent: %v %+v", err, u)
+		}
+		in.GroupID = other
+		if _, err := s.CreateAs(ctx, "me", in); !errors.Is(err, ErrOutsideGroup) {
+			t.Fatalf("other group: %v", err)
+		}
+	})
+
+	t.Run("password and import", func(t *testing.T) {
+		s, _ := setup()
+		if err := s.SetPasswordAs(ctx, "me", "stranger", "a-long-enough-password"); !errors.Is(err, core.ErrNotFound) {
+			t.Errorf("password of a stranger: %v", err)
+		}
+		if err := s.SetPasswordAs(ctx, "me", "mate", "a-long-enough-password"); err != nil {
+			t.Errorf("password of a mate: %v", err)
+		}
+		if err := s.CanImport(ctx, "me"); !errors.Is(err, ErrOutsideGroup) {
+			t.Errorf("import: %v", err)
+		}
+	})
+}
+
+func TestService_UnlimitedViewerSeesEveryone(t *testing.T) {
+	ctx := context.Background()
+	s, st, _ := newSvc()
+	st.viewer = Viewer{UserID: "admin"}
+	st.users = map[string]*User{"x": {ID: "x", GroupID: strp("g9")}}
+	if _, err := s.GetVisible(ctx, "admin", "x"); err != nil {
+		t.Errorf("get: %v", err)
+	}
+	if _, err := s.CreateAs(ctx, "admin", CreateInput{Username: "n", Password: "a-long-enough-password", GroupID: strp("g9")}); err != nil {
+		t.Errorf("create: %v", err)
+	}
+	if err := s.CanImport(ctx, "admin"); err != nil {
+		t.Errorf("import: %v", err)
+	}
+}
+
+// A manager sees the staff of the group, the staff does not see the manager, equal ranks see each other.
+func TestService_Hierarchy(t *testing.T) {
+	ctx := context.Background()
+	fin := strp("fin")
+	setup := func(viewer Viewer) *Service {
+		s, st, _ := newSvc()
+		st.viewer = viewer
+		st.users = map[string]*User{
+			"budi": {ID: "budi", GroupID: fin, GroupRank: 10},
+			"dedi": {ID: "dedi", GroupID: fin, GroupRank: 1},
+			"agus": {ID: "agus", GroupID: fin, GroupRank: 1},
+		}
+		return s
+	}
+	manager := Viewer{UserID: "budi", GroupID: fin, Rank: 10, Limited: true}
+	staff := Viewer{UserID: "dedi", GroupID: fin, Rank: 1, Limited: true}
+
+	tests := []struct {
+		name   string
+		viewer Viewer
+		target string
+		want   error // nil: visible
+	}{
+		{"manager sees staff", manager, "dedi", nil},
+		{"manager sees themselves", manager, "budi", nil},
+		{"staff sees a peer", staff, "agus", nil},
+		{"staff sees themselves", staff, "dedi", nil},
+		{"staff does not see the manager", staff, "budi", core.ErrNotFound},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s := setup(tc.viewer)
+			if _, err := s.GetVisible(ctx, tc.viewer.UserID, tc.target); !errors.Is(err, tc.want) {
+				t.Errorf("get: err = %v, want %v", err, tc.want)
+			}
+			// editing and deleting follow what is visible
+			on := true
+			if _, err := s.Update(ctx, tc.viewer.UserID, tc.target, Changes{IsActive: &on}); !errors.Is(err, tc.want) {
+				t.Errorf("update: err = %v, want %v", err, tc.want)
+			}
+			if tc.target != tc.viewer.UserID {
+				if err := s.SetPasswordAs(ctx, tc.viewer.UserID, tc.target, "a-long-enough-password"); !errors.Is(err, tc.want) {
+					t.Errorf("password: err = %v, want %v", err, tc.want)
+				}
+			}
+		})
+	}
+
+	t.Run("nobody can be given a rank above the own", func(t *testing.T) {
+		s := setup(staff)
+		for _, r := range []int{2, 10, 1000} {
+			if _, err := s.Update(ctx, "dedi", "agus", Changes{GroupRank: &r}); !errors.Is(err, ErrAboveRank) {
+				t.Errorf("update to %d: err = %v, want ErrAboveRank", r, err)
+			}
+			if _, err := s.Update(ctx, "dedi", "dedi", Changes{GroupRank: &r}); !errors.Is(err, ErrAboveRank) {
+				t.Errorf("lift self to %d: err = %v, want ErrAboveRank", r, err)
+			}
+			if _, err := s.CreateAs(ctx, "dedi", CreateInput{Username: "new", Password: "a-long-enough-password", GroupRank: &r}); !errors.Is(err, ErrAboveRank) {
+				t.Errorf("create at %d: err = %v, want ErrAboveRank", r, err)
+			}
+		}
+		same := 1
+		if _, err := s.Update(ctx, "dedi", "agus", Changes{GroupRank: &same}); err != nil {
+			t.Errorf("same rank: %v", err)
+		}
+	})
+
+	t.Run("a manager can rank the staff and an administrator any rank", func(t *testing.T) {
+		r := 5
+		if _, err := setup(manager).Update(ctx, "budi", "dedi", Changes{GroupRank: &r}); err != nil {
+			t.Errorf("manager: %v", err)
+		}
+		high := 900
+		if _, err := setup(Viewer{UserID: "admin"}).Update(ctx, "admin", "dedi", Changes{GroupRank: &high}); err != nil {
+			t.Errorf("administrator: %v", err)
+		}
+	})
+}
+
+// Units: a commander sees their own unit and every unit below, never above or beside.
+func TestService_Units(t *testing.T) {
+	ctx := context.Background()
+	kom := strp("kom")
+	unit := func(code string) *string { return &code }
+	// Mabes 1, Polda Jabar 123, Polda Jateng 124, Polres Bandung 12345, Polsek Cibiru 1234567.
+	setup := func(viewer Viewer) (*Service, *fakeStore) {
+		s, st, _ := newSvc()
+		st.viewer = viewer
+		st.units = map[string]string{"u1": "1", "u123": "123", "u124": "124", "u12345": "12345", "u1234567": "1234567"}
+		st.users = map[string]*User{
+			"mabes":   {ID: "mabes", GroupID: kom, GroupRank: 5, UnitID: strp("u1"), UnitCode: unit("1")},
+			"jabar":   {ID: "jabar", GroupID: kom, GroupRank: 5, UnitID: strp("u123"), UnitCode: unit("123")},
+			"jabar2":  {ID: "jabar2", GroupID: kom, GroupRank: 1, UnitID: strp("u123"), UnitCode: unit("123")},
+			"jateng":  {ID: "jateng", GroupID: kom, GroupRank: 5, UnitID: strp("u124"), UnitCode: unit("124")},
+			"bandung": {ID: "bandung", GroupID: kom, GroupRank: 5, UnitID: strp("u12345"), UnitCode: unit("12345")},
+			"cibiru":  {ID: "cibiru", GroupID: kom, GroupRank: 5, UnitID: strp("u1234567"), UnitCode: unit("1234567")},
+			"nounit":  {ID: "nounit", GroupID: kom},
+		}
+		return s, st
+	}
+	viewer := func(id, unitID, code string, rank int) Viewer {
+		return Viewer{UserID: id, GroupID: kom, Rank: rank, Limited: true, ByUnit: true, UnitID: strp(unitID), UnitCode: code}
+	}
+	mabes := viewer("mabes", "u1", "1", 5)
+	jabar := viewer("jabar", "u123", "123", 5)
+	jabarStaff := viewer("jabar2", "u123", "123", 1)
+	cibiru := viewer("cibiru", "u1234567", "1234567", 5)
+
+	tests := []struct {
+		name   string
+		viewer Viewer
+		target string
+		want   error
+	}{
+		{"mabes sees every unit below", mabes, "cibiru", nil},
+		{"mabes sees polda jateng", mabes, "jateng", nil},
+		{"polda jabar sees polres bandung", jabar, "bandung", nil},
+		{"polda jabar sees polsek cibiru", jabar, "cibiru", nil},
+		{"polda jabar does not see mabes", jabar, "mabes", core.ErrNotFound},
+		{"polda jabar does not see polda jateng", jabar, "jateng", core.ErrNotFound},
+		{"polsek does not see the polres above", cibiru, "bandung", core.ErrNotFound},
+		{"polsek does not see the polda above", cibiru, "jabar", core.ErrNotFound},
+		{"a peer of the same unit with a lower rank is seen", jabar, "jabar2", nil},
+		{"a peer of the same unit with a higher rank is not", jabarStaff, "jabar", core.ErrNotFound},
+		{"a user without a unit is not seen", jabar, "nounit", core.ErrNotFound},
+		{"a viewer sees themselves", cibiru, "cibiru", nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := setup(tc.viewer)
+			if _, err := s.GetVisible(ctx, tc.viewer.UserID, tc.target); !errors.Is(err, tc.want) {
+				t.Errorf("get: err = %v, want %v", err, tc.want)
+			}
+			on := true
+			if _, err := s.Update(ctx, tc.viewer.UserID, tc.target, Changes{IsActive: &on}); !errors.Is(err, tc.want) {
+				t.Errorf("update: err = %v, want %v", err, tc.want)
+			}
+		})
+	}
+
+	t.Run("list: a condition limits the unit and a client cannot widen it", func(t *testing.T) {
+		tctx := tenant.WithID(ctx, "t1")
+		s, st := setup(jabar)
+		_, err := s.ListVisible(tctx, "jabar", core.ListParams{Filters: []core.Filter{
+			{Column: "unit_id", Value: "u1"}, {Column: "group_id", Value: "x"}, {Column: "name", Value: "a"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(st.listed.Conditions) != 1 {
+			t.Fatalf("conditions = %+v, want one", st.listed.Conditions)
+		}
+		if len(st.listed.Filters) != 1 || st.listed.Filters[0].Column != "name" {
+			t.Errorf("filters = %+v, want only the name filter", st.listed.Filters)
+		}
+		args := st.listed.Conditions[0].Args
+		if args[len(args)-2] != "123%" || args[len(args)-1] != "123" {
+			t.Errorf("args = %v, want the prefix of 123", args)
+		}
+	})
+
+	t.Run("list: a viewer without a unit sees only themselves", func(t *testing.T) {
+		s, st := setup(Viewer{UserID: "x", GroupID: kom, Limited: true, ByUnit: true})
+		if _, err := s.ListVisible(tenant.WithID(ctx, "t1"), "x", core.ListParams{}); err != nil {
+			t.Fatal(err)
+		}
+		if len(st.listed.Conditions) != 0 || len(st.listed.Filters) != 1 || st.listed.Filters[0].Column != "user_id" {
+			t.Errorf("listed = %+v", st.listed)
+		}
+	})
+
+	t.Run("create: own unit by default, units below allowed, others refused", func(t *testing.T) {
+		in := CreateInput{Username: "new", Password: "a-long-enough-password"}
+		s, st := setup(jabar)
+		if _, err := s.CreateAs(ctx, "jabar", in); err != nil || st.created.UnitID == nil || *st.created.UnitID != "u123" {
+			t.Fatalf("default unit: %v %+v", err, st.created)
+		}
+		below := in
+		below.UnitID = strp("u1234567")
+		if _, err := s.CreateAs(ctx, "jabar", below); err != nil {
+			t.Errorf("unit below: %v", err)
+		}
+		for _, id := range []string{"u1", "u124", "missing"} {
+			bad := in
+			bad.UnitID = strp(id)
+			if _, err := s.CreateAs(ctx, "jabar", bad); !errors.Is(err, ErrOutsideUnit) {
+				t.Errorf("unit %s: err = %v, want ErrOutsideUnit", id, err)
+			}
+		}
+		r := 9
+		high := in
+		high.GroupRank = &r
+		if _, err := s.CreateAs(ctx, "jabar", high); !errors.Is(err, ErrAboveRank) {
+			t.Errorf("rank above own in the own unit: %v", err)
+		}
+		high.UnitID = strp("u12345")
+		if _, err := s.CreateAs(ctx, "jabar", high); err != nil {
+			t.Errorf("rank in a unit below is free: %v", err)
+		}
+	})
+
+	t.Run("update: a unit can move down, never up or sideways, nor out", func(t *testing.T) {
+		s, _ := setup(jabar)
+		if _, err := s.Update(ctx, "jabar", "bandung", Changes{UnitID: strp("u1234567")}); err != nil {
+			t.Errorf("move down: %v", err)
+		}
+		if _, err := s.Update(ctx, "jabar", "bandung", Changes{UnitID: strp("u12345")}); err != nil {
+			t.Errorf("same unit sent back: %v", err)
+		}
+		for _, id := range []string{"u1", "u124", ""} {
+			if _, err := s.Update(ctx, "jabar", "bandung", Changes{UnitID: strp(id)}); !errors.Is(err, ErrOutsideUnit) {
+				t.Errorf("unit %q: err = %v, want ErrOutsideUnit", id, err)
+			}
+		}
+		if _, err := s.Update(ctx, "jabar", "jabar", Changes{UnitID: strp("u1")}); !errors.Is(err, ErrOutsideUnit) {
+			t.Errorf("lift self: %v", err)
+		}
+		r := 9
+		if _, err := s.Update(ctx, "jabar", "jabar2", Changes{GroupRank: &r}); !errors.Is(err, ErrAboveRank) {
+			t.Errorf("rank above own in the own unit: %v", err)
+		}
+		if _, err := s.Update(ctx, "jabar", "bandung", Changes{GroupRank: &r}); err != nil {
+			t.Errorf("rank in a unit below: %v", err)
+		}
+		// a staff member keeps the own rank and unit when only the name changes
+		s2, _ := setup(jabarStaff)
+		if _, err := s2.Update(ctx, "jabar2", "jabar2", Changes{Name: strp("Jabar Dua")}); err != nil {
+			t.Errorf("own profile: %v", err)
+		}
+	})
+
+	t.Run("a commander cannot change a user of another group below", func(t *testing.T) {
+		s, st := setup(jabar)
+		admin := strp("admin")
+		st.users["bandung"].GroupID = admin
+		if _, err := s.GetVisible(ctx, "jabar", "bandung"); err != nil {
+			t.Errorf("reading is allowed: %v", err)
+		}
+		if _, err := s.Update(ctx, "jabar", "bandung", Changes{Name: strp("x")}); !errors.Is(err, ErrOutsideGroup) {
+			t.Errorf("update: %v", err)
+		}
+		if err := s.SetPasswordAs(ctx, "jabar", "bandung", "a-long-enough-password"); !errors.Is(err, ErrOutsideGroup) {
+			t.Errorf("password: %v", err)
+		}
+		if err := s.Delete(ctx, "jabar", "bandung"); !errors.Is(err, ErrOutsideGroup) {
+			t.Errorf("delete: %v", err)
+		}
+	})
+
+	t.Run("a viewer without a unit may edit their own profile", func(t *testing.T) {
+		s, _ := setup(Viewer{UserID: "nounit", GroupID: kom, Limited: true, ByUnit: true})
+		if _, err := s.Update(ctx, "nounit", "nounit", Changes{Name: strp("New"), UnitID: strp("")}); err != nil {
+			t.Errorf("own profile: %v", err)
+		}
+		if _, err := s.Update(ctx, "nounit", "nounit", Changes{UnitID: strp("u1")}); !errors.Is(err, ErrOutsideUnit) {
+			t.Errorf("give themselves a unit: %v", err)
+		}
+	})
+
+	t.Run("group-limited viewers cannot touch units", func(t *testing.T) {
+		s, st, _ := newSvc()
+		st.viewer = Viewer{UserID: "me", GroupID: kom, Limited: true}
+		st.users = map[string]*User{"me": {ID: "me", GroupID: kom}}
+		if _, err := s.Update(ctx, "me", "me", Changes{UnitID: strp("u1")}); !errors.Is(err, ErrOutsideUnit) {
+			t.Errorf("update: %v", err)
+		}
+		if _, err := s.Update(ctx, "me", "me", Changes{UnitID: strp("")}); err != nil {
+			t.Errorf("no unit sent back: %v", err)
+		}
+		if _, err := s.CreateAs(ctx, "me", CreateInput{Username: "n", Password: "a-long-enough-password", UnitID: strp("u1")}); !errors.Is(err, ErrOutsideUnit) {
+			t.Errorf("create: %v", err)
+		}
+	})
+
+	t.Run("import is refused", func(t *testing.T) {
+		s, _ := setup(jabar)
+		if err := s.CanImport(ctx, "jabar"); !errors.Is(err, ErrOutsideUnit) {
+			t.Errorf("import: %v", err)
+		}
+	})
+}
+
+func TestWidestVisibility(t *testing.T) {
+	tests := []struct {
+		name        string
+		all         []string
+		wantLimited bool
+		wantByUnit  bool
+	}{
+		{"no group", nil, true, false},
+		{"group only", []string{"group"}, true, false},
+		{"unit only", []string{"unit"}, true, true},
+		{"tenant only", []string{"tenant"}, false, false},
+		{"tenant beats group", []string{"group", "tenant"}, false, false},
+		{"tenant beats unit", []string{"unit", "tenant"}, false, false},
+		{"unit beats group", []string{"group", "unit"}, true, true},
+		{"unknown value is limited", []string{"x"}, true, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			limited, byUnit := widestVisibility(tc.all)
+			if limited != tc.wantLimited || byUnit != tc.wantByUnit {
+				t.Errorf("got limited=%v byUnit=%v, want %v %v", limited, byUnit, tc.wantLimited, tc.wantByUnit)
+			}
+		})
+	}
+}
+
+func TestCleanGroupIDsAndSameGroupSet(t *testing.T) {
+	primary := strp("p")
+	got := cleanGroupIDs([]string{"a", "", "b", "a", "p"}, primary)
+	if len(got) != 2 || got[0] != "a" || got[1] != "b" {
+		t.Errorf("clean = %v, want [a b]", got)
+	}
+	if got := cleanGroupIDs(nil, nil); got == nil || len(got) != 0 {
+		t.Errorf("clean(nil) = %v, want an empty list", got)
+	}
+	cur := []GroupRef{{ID: "a"}, {ID: "b"}}
+	if !sameGroupSet([]string{"b", "a"}, cur) || sameGroupSet([]string{"a"}, cur) || sameGroupSet([]string{"a", "c"}, cur) {
+		t.Error("sameGroupSet must compare as sets")
+	}
+	if !sameGroupSet(nil, nil) {
+		t.Error("no groups equals no groups")
+	}
+}
+
+func TestService_ExtraGroups(t *testing.T) {
+	ctx := context.Background()
+	g := strp("g1")
+
+	t.Run("create stores them without the primary group", func(t *testing.T) {
+		s, st, _ := newSvc()
+		_, err := s.Create(ctx, CreateInput{Username: "ani", Password: "a-long-enough-password", GroupID: g, ExtraGroupIDs: []string{"g1", "g2", "g2", "g3"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(st.extra) != 2 || st.extra[0] != "g2" || st.extra[1] != "g3" {
+			t.Errorf("extra = %v, want [g2 g3]", st.extra)
+		}
+	})
+
+	t.Run("create without them does not touch them", func(t *testing.T) {
+		s, st, _ := newSvc()
+		if _, err := s.Create(ctx, CreateInput{Username: "ani", Password: "a-long-enough-password"}); err != nil || st.extraOn {
+			t.Errorf("err = %v, called = %v", err, st.extraOn)
+		}
+	})
+
+	t.Run("update replaces, clears, or leaves them", func(t *testing.T) {
+		s, st, _ := newSvc()
+		if _, err := s.Update(ctx, "admin", "u1", Changes{ExtraGroupIDs: []string{"g2"}}); err != nil || st.extra[0] != "g2" || st.changed != nil {
+			t.Errorf("replace: err = %v extra = %v changed = %v", err, st.extra, st.changed)
+		}
+		if _, err := s.Update(ctx, "admin", "u1", Changes{ExtraGroupIDs: []string{}}); err != nil || !st.extraOn || len(st.extra) != 0 {
+			t.Errorf("clear: err = %v extra = %v", err, st.extra)
+		}
+		st.extraOn = false
+		name := "New"
+		if _, err := s.Update(ctx, "admin", "u1", Changes{Name: &name}); err != nil || st.extraOn {
+			t.Errorf("leave: err = %v called = %v", err, st.extraOn)
+		}
+	})
+
+	t.Run("a limited viewer cannot hand out groups, but can send them back unchanged", func(t *testing.T) {
+		s, st, _ := newSvc()
+		st.viewer = Viewer{UserID: "me", GroupID: g, Limited: true}
+		st.users = map[string]*User{
+			"me":   {ID: "me", GroupID: g},
+			"mate": {ID: "mate", GroupID: g, ExtraGroups: []GroupRef{{ID: "g2"}}},
+		}
+		if _, err := s.CreateAs(ctx, "me", CreateInput{Username: "n", Password: "a-long-enough-password", ExtraGroupIDs: []string{"g2"}}); !errors.Is(err, ErrOutsideGroup) {
+			t.Errorf("create: %v", err)
+		}
+		if _, err := s.Update(ctx, "me", "mate", Changes{ExtraGroupIDs: []string{"g2", "g9"}}); !errors.Is(err, ErrOutsideGroup) {
+			t.Errorf("add: %v", err)
+		}
+		if _, err := s.Update(ctx, "me", "mate", Changes{ExtraGroupIDs: []string{}}); !errors.Is(err, ErrOutsideGroup) {
+			t.Errorf("clear: %v", err)
+		}
+		if _, err := s.Update(ctx, "me", "mate", Changes{ExtraGroupIDs: []string{"g2"}}); err != nil {
+			t.Errorf("unchanged: %v", err)
+		}
+	})
 }

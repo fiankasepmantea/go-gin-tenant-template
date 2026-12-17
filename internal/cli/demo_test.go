@@ -1,0 +1,115 @@
+package cli
+
+import (
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/group"
+)
+
+func TestDemoPlan(t *testing.T) {
+	plan := demoPlan("demo")
+	if len(plan) != 3 || plan[0].Code != "demo" || plan[1].Code != "demo-b" || plan[2].Code != "demo-mabes" {
+		t.Fatalf("tenants: %+v", plan)
+	}
+	for _, tn := range plan {
+		groups := map[string]demoGroup{}
+		units := map[string]bool{}
+		for _, un := range tn.Units {
+			if !regexp.MustCompile(`^[0-9]{1,30}$`).MatchString(un.Code) || units[un.Code] {
+				t.Errorf("%s: unit code %q is not unique digits", tn.Code, un.Code)
+			}
+			units[un.Code] = true
+		}
+		for _, g := range tn.Groups {
+			if _, err := checkVisibility(g.Visibility); err != nil {
+				t.Errorf("%s/%s: %v", tn.Code, g.Name, err)
+			}
+			if !g.All && len(g.Endpoints) == 0 {
+				t.Errorf("%s/%s has no grants", tn.Code, g.Name)
+			}
+			for _, e := range g.Endpoints {
+				if m, path, ok := strings.Cut(e, " "); !ok || m == "" || !strings.HasPrefix(path, "/api/v1/") {
+					t.Errorf("%s/%s: endpoint %q is not \"METHOD /api/v1/...\"", tn.Code, g.Name, e)
+				}
+			}
+			groups[g.Name] = g
+		}
+		for _, u := range tn.Users {
+			if len(u.Username) < 3 {
+				t.Errorf("username %q is too short", u.Username)
+			}
+			if u.Rank < 0 || u.Rank > 1000 {
+				t.Errorf("%s: rank %d is out of range", u.Username, u.Rank)
+			}
+			if _, ok := groups[u.Group]; !ok {
+				t.Errorf("%s: user %s is in unknown group %q", tn.Code, u.Username, u.Group)
+			}
+			if u.UnitCode != "" && !units[u.UnitCode] {
+				t.Errorf("%s: user %s is in unknown unit %q", tn.Code, u.Username, u.UnitCode)
+			}
+		}
+	}
+	// The hierarchy demo: the manager ranks above every staff member of the same group.
+	manager, staff := -1, 1<<30
+	for _, u := range plan[0].Users {
+		switch {
+		case u.Username == "budi":
+			manager = u.Rank
+		case u.Group == "finansial" && u.Rank < staff:
+			staff = u.Rank
+		}
+	}
+	if manager <= staff {
+		t.Errorf("budi (rank %d) must rank above his staff (lowest %d)", manager, staff)
+	}
+	// The point of the demo: the same group name in two tenants, both limited to the own group.
+	if plan[0].Groups[2].Name != "kasir" || plan[1].Groups[0].Name != "kasir" ||
+		plan[0].Groups[2].Visibility != group.VisibilityGroup || plan[1].Groups[0].Visibility != group.VisibilityGroup {
+		t.Error("both tenants must have a kasir group that sees only its own group")
+	}
+}
+
+func TestCheckVisibility(t *testing.T) {
+	for in, want := range map[string]string{"": "tenant", "tenant": "tenant", "group": "group", "unit": "unit"} {
+		if got, err := checkVisibility(in); err != nil || got != want {
+			t.Errorf("checkVisibility(%q) = %q, %v", in, got, err)
+		}
+	}
+	if _, err := checkVisibility("everyone"); err == nil {
+		t.Error("an unknown visibility must be refused")
+	}
+}
+
+// The organisation demo: every unit but Mabes has a parent whose code is a prefix of its own, and the two
+// poldas are beside each other (neither code is a prefix of the other).
+func TestDemoPlan_UnitTree(t *testing.T) {
+	org := demoPlan("demo")[2]
+	codes := map[string]string{}
+	for _, u := range org.Units {
+		codes[u.Code] = u.Name
+	}
+	for code := range codes {
+		if code == "1" {
+			continue
+		}
+		parent := false
+		for other := range codes {
+			if other != code && strings.HasPrefix(code, other) {
+				parent = true
+			}
+		}
+		if !parent {
+			t.Errorf("unit %s has no unit above it", code)
+		}
+	}
+	if strings.HasPrefix("124", "123") || strings.HasPrefix("123", "124") {
+		t.Error("the two poldas must be beside each other")
+	}
+	for _, g := range org.Groups {
+		if g.Name == "komando" && g.Visibility != group.VisibilityUnit {
+			t.Error("komando must see by unit")
+		}
+	}
+}

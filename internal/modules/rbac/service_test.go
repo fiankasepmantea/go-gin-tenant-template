@@ -73,8 +73,11 @@ func newFixture() (*Service, *fakeEndpoints, *fakeAccess) {
 			"nogrp":  {GroupID: nil, Active: true},
 			"off":    {GroupID: str(group1), Active: false},
 			"intact": {GroupID: str("empty-group"), Active: true},
+			// two roles: the primary group grants nothing, the extra group grants "e-del"
+			"twohats":   {GroupID: str("empty-group"), ExtraGroupIDs: []string{"deleter"}, Active: true},
+			"extraonly": {ExtraGroupIDs: []string{"deleter"}, Active: true},
 		},
-		grants: map[string][]string{group1: {"e-list", "e-get"}},
+		grants: map[string][]string{group1: {"e-list", "e-get"}, "deleter": {"e-del"}},
 	}
 	return NewService(eps, acc, Options{}), eps, acc
 }
@@ -99,6 +102,9 @@ func TestAuthorizeDecisions(t *testing.T) {
 		{"public endpoint needs no grant", tenantClaims("nogrp"), "GET", "/api/v1/profile", auth.VerdictAllowed, ReasonPublic},
 		{"no group", tenantClaims("nogrp"), "GET", "/api/v1/things", auth.VerdictForbidden, ReasonNoGroup},
 		{"group without grants", tenantClaims("intact"), "GET", "/api/v1/things", auth.VerdictForbidden, ReasonNotGranted},
+		{"extra group adds a permission", tenantClaims("twohats"), "DELETE", "/api/v1/things/:id", auth.VerdictAllowed, ReasonAllowed},
+		{"extra group does not add what no group grants", tenantClaims("twohats"), "GET", "/api/v1/things", auth.VerdictForbidden, ReasonNotGranted},
+		{"a user with extra groups only is not without group", tenantClaims("extraonly"), "DELETE", "/api/v1/things/:id", auth.VerdictAllowed, ReasonAllowed},
 		{"unregistered route is refused", tenantClaims(userOK), "GET", "/api/v1/secret", auth.VerdictForbidden, ReasonUnregistered},
 		{"the raw URL is not a pattern", tenantClaims(userOK), "GET", "/api/v1/things/123", auth.VerdictForbidden, ReasonUnregistered},
 		{"inactive user", tenantClaims("off"), "GET", "/api/v1/things", auth.VerdictUnauthenticated, ReasonUserInactive},

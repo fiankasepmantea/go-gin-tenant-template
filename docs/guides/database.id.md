@@ -153,7 +153,7 @@ printf '%s\n' "$PW" | tenantctl user create --tenant budi --username owner --ema
 |---|---|
 | `make migrate-dev` | Global: sekali untuk semua tenant di database bersama (dan semua database khusus) |
 | `make sync-endpoints` | Global |
-| `group create`, `group grant`, `user create`, `user set-group` | Per tenant (`--tenant`) |
+| `group create`, `group grant`, `group set-visibility`, `user create`, `user set-group`, `user set-rank`, `user set-unit`, `user add-group`, `user remove-group`, `unit create` | Per tenant (`--tenant`) |
 | `admin create` | Level platform, tanpa `--tenant` |
 | `tenant export`, `tenant delete` | Per tenant (`--code`) |
 
@@ -161,6 +161,6 @@ Grup `admin` di tenant `acme` dan grup `admin` di tenant `budi` adalah baris ber
 
 ### Ringkasan perintah
 
-`tenant create|export|delete`, `group create|grant`, `user create|set-group`, `admin create`, `endpoint sync [--prune]`,
+`tenant create|export|delete`, `group create|grant|set-visibility`, `user create|set-group`, `admin create`, `endpoint sync [--prune]`,
 `migrate up|status|baseline [--ref R | --all]`, `make:module`, `make:migration`, `keygen`, `version`.
 Kata sandi dibaca dari stdin (`--password-stdin`), tidak pernah dari flag.
