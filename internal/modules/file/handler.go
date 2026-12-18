@@ -22,7 +22,8 @@ const (
 )
 
 var filePolicy = request.ListPolicy{
-	Filterable: []string{"purpose", "content_type", "uploaded_by", "name"},
+	Filterable: []string{"purpose", "content_type", "uploaded_by"},
+	Contains:   []string{"name"},
 	Sortable:   []string{"created_at", "name", "size"},
 }
 
@@ -63,6 +64,9 @@ func (h *Handler) Document(d *openapi.Doc) {
 	}
 	for _, c := range filePolicy.Filterable {
 		q = append(q, openapi.Param{Name: c, Description: "equality filter"})
+	}
+	for _, c := range filePolicy.Contains {
+		q = append(q, openapi.Param{Name: c, Description: "contains the text, ignoring case"})
 	}
 	d.Add(openapi.Op{Method: "POST", Path: h.base, Tag: tag, Result: f, Status: 201,
 		Summary: "Upload a file (multipart/form-data). Allowed: " + strings.Join(h.svc.Types(), ", ") + "; at most " + strconv.FormatInt(h.svc.MaxBytes()>>20, 10) + " MiB",

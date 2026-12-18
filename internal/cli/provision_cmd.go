@@ -525,7 +525,34 @@ func newGroupCmd() *cobra.Command {
 		_ = setVisibility.MarkFlagRequired(f)
 	}
 
-	cmd.AddCommand(create, grant, setVisibility)
+	var dTenant, dGroup string
+	var dRank int
+	setDefaultRank := &cobra.Command{
+		Use:     "set-default-rank",
+		Short:   "Set the rank a new user gets in the group when no rank is given (0-1000)",
+		Args:    cobra.NoArgs,
+		Example: "  tenantctl group set-default-rank --tenant acme --group komando --rank 30",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			p, closeFn, err := openProvisioner()
+			if err != nil {
+				return err
+			}
+			defer closeFn()
+			if err := p.SetGroupDefaultRank(context.Background(), dTenant, dGroup, dRank); err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "group %s: default rank is now %d\n", dGroup, dRank)
+			return nil
+		},
+	}
+	setDefaultRank.Flags().StringVar(&dTenant, "tenant", "", "tenant code (required)")
+	setDefaultRank.Flags().StringVar(&dGroup, "group", "", "group name (required)")
+	setDefaultRank.Flags().IntVar(&dRank, "rank", 0, "default rank, 0-1000 (required)")
+	for _, f := range []string{"tenant", "group", "rank"} {
+		_ = setDefaultRank.MarkFlagRequired(f)
+	}
+
+	cmd.AddCommand(create, grant, setVisibility, setDefaultRank)
 	return cmd
 }
 

@@ -378,6 +378,28 @@ func (p *Provisioner) SetGroupVisibility(ctx context.Context, tenantCode, groupN
 	})
 }
 
+// SetGroupDefaultRank sets the rank a new user gets when it is put in the group and no rank is given (0-1000).
+// Ranks only order the users of a group (higher sees lower), so any ladder works: 10, 20, 30...
+func (p *Provisioner) SetGroupDefaultRank(ctx context.Context, tenantCode, groupName string, rank int) error {
+	if rank < 0 || rank > 1000 {
+		return errors.New("rank must be between 0 and 1000")
+	}
+	ctx, err := p.tenantByCode(ctx, tenantCode)
+	if err != nil {
+		return err
+	}
+	return p.tx(ctx, auth.LevelTenant, func(ctx context.Context) error {
+		g, err := p.groups.FindByName(ctx, groupName)
+		if errors.Is(err, core.ErrNotFound) {
+			return fmt.Errorf("group %q does not exist in this tenant", groupName)
+		}
+		if err != nil {
+			return err
+		}
+		return p.groups.Update(ctx, g.ID, map[string]any{"default_rank": rank})
+	})
+}
+
 // SetUserRank sets the rank of a user inside the group (0-1000). In a group whose user_visibility is "group", a
 // user sees the users of the group with a lower or equal rank.
 func (p *Provisioner) SetUserRank(ctx context.Context, tenantCode, username string, rank int) error {

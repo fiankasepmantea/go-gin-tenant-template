@@ -49,6 +49,9 @@ type Config[T any, P core.Entity[T], C, U any] struct {
 	// Filterable and Sortable are database column names. Only these can be used by a client.
 	Filterable []string
 	Sortable   []string
+	// Contains are columns the list filters with "contains the text, ignoring case" (?name=ab finds "Cabinet")
+	// instead of equality. A column can be in both lists: the path of show_by/all_by stays an exact lookup.
+	Contains []string
 
 	// Build creates the entity from the create input. Nil means the resource has no POST endpoint.
 	// Build must not set the ID or tenant_id: the repository does that.
@@ -77,7 +80,7 @@ func New[T any, P core.Entity[T], C, U any](cfg Config[T, P, C, U]) *Handler[T, 
 	}
 	return &Handler[T, P, C, U]{
 		cfg:    cfg,
-		policy: request.ListPolicy{Filterable: cfg.Filterable, Sortable: cfg.Sortable},
+		policy: request.ListPolicy{Filterable: cfg.Filterable, Contains: cfg.Contains, Sortable: cfg.Sortable},
 	}
 }
 
@@ -232,7 +235,11 @@ func (h *Handler[T, P, C, U]) Document(d *openapi.Doc) {
 		{Name: "from", Description: "created_at from, a date (YYYY-MM-DD) or RFC 3339"}, {Name: "to", Description: "created_at until, inclusive"},
 	}
 	for _, col := range h.cfg.Filterable {
-		list = append(list, openapi.Param{Name: col, Description: "equality filter"})
+		desc := "equality filter"
+		if slices.Contains(h.cfg.Contains, col) {
+			desc = "contains the text, ignoring case"
+		}
+		list = append(list, openapi.Param{Name: col, Description: desc})
 	}
 	d.Add(openapi.Op{Method: "GET", Path: h.base, Summary: "List " + tag, Tag: tag, Result: t, Kind: openapi.List, Query: list})
 	d.Add(openapi.Op{Method: "GET", Path: h.base + "/:id", Summary: "Get one of " + tag, Tag: tag, Result: t})

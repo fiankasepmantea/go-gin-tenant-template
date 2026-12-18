@@ -5,7 +5,7 @@ created with the CLI (`tenantctl user create`).
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/users` | list users, each with `group_name` (filters `username`, `email`, `name`, `is_active`, `group_id`; sort `username`, `email`, `name`, `created_at`; `page`, `per_page`, `from`, `to`) |
+| GET | `/users` | list users, each with `group_name` (filters `username`, `email`, `name` (contain the text, ignoring case; `%` and `_` are plain characters), `is_active`, `group_id`, `unit_id`; sort `username`, `email`, `name`, `created_at`; `page`, `per_page`, `from`, `to`) |
 | GET | `/users/:id` | one user |
 | POST | `/users` | create a user: `username`, `email`, `name`, `password` (at least 10 characters), `group_id` (optional), `is_active` (default true) |
 | PATCH | `/users/:id` | change `email`, `name`, `group_id` (`""` removes the user from the group), `is_active` |
@@ -30,6 +30,18 @@ created with the CLI (`tenantctl user create`).
   patch, delete and password. Nobody can give a rank above their own (403), so a user cannot lift themselves or a
   colleague. An administrator whose group shows the whole tenant has no such limit. With `tenant` visibility the rank
   has no effect.
+
+- **Default rank**: a group has `default_rank` (0-1000, `tenantctl group set-default-rank`, or in the group form). A new user
+  without a `group_rank` gets the default rank of the group; a rank that is sent wins. A creator who is limited
+  by their own rank gets the default clamped to their own rank. Ranks only order people (10, 20, 30...): they are not a head count.
+- **Picture**: `PUT /users/:id/avatar` (multipart field `file`; PNG, JPEG, GIF or WebP; at most 5 MiB) stores the picture as a
+  file of the tenant (purpose `avatar`) and removes the old one; `DELETE /users/:id/avatar` removes it. The user carries
+  `avatar_file_id`. A person who may change the user may change the picture. A non-image is 422.
+  `GET /auth/users/:id/avatar` streams the picture to anyone who can see the user (no grant needed, 404 when none).
+- **Who am I**: `GET /auth/profile` returns the signed-in user with group, level, unit and picture (no grant needed).
+- **History of moves**: when `unit_id` or `group_id` of a user changes, the API records the old and the new unit and group
+  (names and codes as they were, so renames do not rewrite history). `GET /users/:id/transfers` lists them, newest
+  first (at most 200). A move to a unit outside the tree of the person who makes it is refused as usual.
 - **Units (one tenant per organisation)**: an organisation such as Mabes Polri is one tenant, and its structure is a
   tree of units inside it. A unit has a `code` of 1-30 digits and a `name` (`/api/v1/units`, administrators only: the
   list is not filtered). The code builds the tree and never changes: `123` is below `1`, `12345` is below `123`, and

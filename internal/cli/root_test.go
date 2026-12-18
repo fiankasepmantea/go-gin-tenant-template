@@ -87,6 +87,7 @@ func TestProvisionCommandsRequireFlags(t *testing.T) {
 		{"user", "remove-group", "--tenant", "acme", "--group", "g"},
 		{"unit", "create", "--tenant", "acme", "--code", "1"},
 		{"group", "set-visibility", "--tenant", "acme", "--group", "kasir"},
+		{"group", "set-default-rank", "--tenant", "acme", "--group", "kasir"},
 		{"demo", "seed"}, // no --password-stdin
 	} {
 		cmd := NewRootCmd()

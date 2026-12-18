@@ -215,6 +215,11 @@ type Store interface {
 	SetExtraGroups(ctx context.Context, userID string, groupIDs []string) error
 	// UnitCodeOf is the code of a unit of the tenant, or core.ErrNotFound.
 	UnitCodeOf(ctx context.Context, unitID string) (string, error)
+	// DefaultRankOf is the rank a new user of the group starts with (0 for an unknown group).
+	DefaultRankOf(ctx context.Context, groupID string) (int, error)
+	// RecordTransfer stores one move of a user; ListTransfers lists them, newest first.
+	RecordTransfer(ctx context.Context, t *Transfer) error
+	ListTransfers(ctx context.Context, userID string) ([]Transfer, error)
 }
 
 // Sessions ends the sessions of a user. *session.Repository satisfies it.
@@ -260,6 +265,7 @@ type Service struct {
 	store    Store
 	sessions Sessions
 	hasher   Hasher
+	pictures Pictures // nil: pictures are off
 	now      func() time.Time
 }
 
@@ -372,6 +378,23 @@ func (s *Service) CreateAs(ctx context.Context, actorID string, in CreateInput) 
 	if err != nil {
 		return nil, err
 	}
+	// No rank sent: the user starts with the default rank of the group. A creator who cannot give that much gets
+	// the most they can give, so a form that leaves the rank to the group never fails because of it.
+	defaulted := false
+	if in.GroupRank == nil {
+		gid := in.GroupID
+		if v.Limited {
+			gid = v.GroupID
+		}
+		if gid != nil {
+			r, err := s.store.DefaultRankOf(ctx, *gid)
+			if err != nil {
+				return nil, err
+			}
+			in.GroupRank = &r
+			defaulted = true
+		}
+	}
 	if v.Limited {
 		if v.GroupID == nil || (in.GroupID != nil && *in.GroupID != *v.GroupID) {
 			return nil, ErrOutsideGroup
@@ -399,14 +422,20 @@ func (s *Service) CreateAs(ctx context.Context, actorID string, in CreateInput) 
 			in.UnitID = unit
 			// Peers in the own unit are capped at the viewer's rank; users of the units below are not.
 			if *unit == *v.UnitID && in.GroupRank != nil && *in.GroupRank > v.Rank {
-				return nil, ErrAboveRank
+				if !defaulted {
+					return nil, ErrAboveRank
+				}
+				in.GroupRank = &v.Rank
 			}
 		} else {
 			if in.UnitID != nil {
 				return nil, ErrOutsideUnit
 			}
 			if in.GroupRank != nil && *in.GroupRank > v.Rank {
-				return nil, ErrAboveRank
+				if !defaulted {
+					return nil, ErrAboveRank
+				}
+				in.GroupRank = &v.Rank
 			}
 		}
 	}
@@ -500,6 +529,13 @@ func (s *Service) Update(ctx context.Context, actorID, id string, ch Changes) (*
 			}
 		}
 	}
+	// A change of unit or group is written to the history of the user, so the old state is read first.
+	var before *User
+	if ch.UnitID != nil || ch.GroupID != nil {
+		if before, err = s.store.GetByID(ctx, id); err != nil {
+			return nil, err
+		}
+	}
 	fields := map[string]any{}
 	if ch.Email != nil {
 		fields["email"] = strings.TrimSpace(*ch.Email)
@@ -549,7 +585,18 @@ func (s *Service) Update(ctx context.Context, actorID, id string, ch Changes) (*
 			return nil, err
 		}
 	}
-	return s.store.GetByID(ctx, id)
+	after, err := s.store.GetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if before != nil {
+		if t, moved := transferOf(before, after, actorID, s.now()); moved {
+			if err := s.store.RecordTransfer(ctx, t); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return after, nil
 }
 
 // checkUnitChange applies the rules of a viewer whose group shows units to an update of a visible user: the user

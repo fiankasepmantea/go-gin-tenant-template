@@ -26,6 +26,9 @@ func TestDemoPlan(t *testing.T) {
 			if _, err := checkVisibility(g.Visibility); err != nil {
 				t.Errorf("%s/%s: %v", tn.Code, g.Name, err)
 			}
+			if g.DefaultRank < 0 || g.DefaultRank > 1000 {
+				t.Errorf("%s/%s: default rank %d is out of range", tn.Code, g.Name, g.DefaultRank)
+			}
 			if !g.All && len(g.Endpoints) == 0 {
 				t.Errorf("%s/%s has no grants", tn.Code, g.Name)
 			}

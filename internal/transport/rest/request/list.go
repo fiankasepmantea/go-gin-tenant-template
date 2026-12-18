@@ -19,6 +19,7 @@ import (
 // resource did not expose.
 type ListPolicy struct {
 	Filterable []string // columns usable as ?column=value (equality)
+	Contains   []string // columns usable as ?column=text: the value contains the text, ignoring case
 	Sortable   []string // columns usable in ?sort=
 }
 
@@ -30,7 +31,7 @@ var reserved = []string{"page", "per_page", "sort", "from", "to"}
 //	?page=2&per_page=50        pagination (per_page is capped at 100 by the repository)
 //	?sort=-created_at,name     a leading "-" means descending
 //	?from=2026-01-01&to=...    created_at range, "to" inclusive; a date (YYYY-MM-DD) or an RFC 3339 timestamp
-//	?<column>=<value>          equality filter on a Filterable column
+//	?<column>=<value>          equality filter on a Filterable column, "contains" on a Contains column
 //
 // The returned error is a *response.Error, ready for response.Fail.
 func ParseList(c *gin.Context, p ListPolicy) (core.ListParams, error) {
@@ -49,10 +50,11 @@ func ParseList(c *gin.Context, p ListPolicy) (core.ListParams, error) {
 		if slices.Contains(reserved, key) {
 			continue
 		}
-		if !slices.Contains(p.Filterable, key) {
+		like := slices.Contains(p.Contains, key)
+		if !like && !slices.Contains(p.Filterable, key) {
 			return out, bad("Unknown query parameter %q.", key)
 		}
-		out.Filters = append(out.Filters, core.Filter{Column: key, Value: values[0]})
+		out.Filters = append(out.Filters, core.Filter{Column: key, Value: values[0], Like: like})
 	}
 	// Map iteration order is random; keep the generated SQL stable.
 	slices.SortFunc(out.Filters, func(a, b core.Filter) int { return strings.Compare(a.Column, b.Column) })
