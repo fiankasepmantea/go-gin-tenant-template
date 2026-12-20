@@ -153,7 +153,7 @@ printf '%s\n' "$PW" | tenantctl user create --tenant budi --username owner --ema
 |---|---|
 | `make migrate-dev` | Global: sekali untuk semua tenant di database bersama (dan semua database khusus) |
 | `make sync-endpoints` | Global |
-| `group create`, `group grant`, `group set-visibility`, `user create`, `user set-group`, `user set-rank`, `user set-unit`, `user add-group`, `user remove-group`, `unit create` | Per tenant (`--tenant`) |
+| `group create`, `group grant`, `group set-visibility`, `group set-default-rank`, `user create`, `user set-group`, `user set-rank`, `user set-unit`, `user add-group`, `user remove-group`, `unit create` | Per tenant (`--tenant`) |
 | `admin create` | Level platform, tanpa `--tenant` |
 | `tenant export`, `tenant delete` | Per tenant (`--code`) |
 

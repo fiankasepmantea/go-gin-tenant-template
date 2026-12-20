@@ -77,6 +77,21 @@ func TestParseList(t *testing.T) {
 	}
 }
 
+func TestParseList_Contains(t *testing.T) {
+	p := ListPolicy{Filterable: []string{"group_id"}, Contains: []string{"name"}}
+	got, err := ParseList(ctxFor("/things?name=ab&group_id=g"), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []core.Filter{{Column: "group_id", Value: "g"}, {Column: "name", Value: "ab", Like: true}}
+	if len(got.Filters) != len(want) || got.Filters[0] != want[0] || got.Filters[1] != want[1] {
+		t.Errorf("filters = %+v, want %+v", got.Filters, want)
+	}
+	if _, err := ParseList(ctxFor("/things?email=x"), p); err == nil {
+		t.Error("a column in neither list must be refused")
+	}
+}
+
 func equalParams(a, b core.ListParams) bool {
 	if a.Page != b.Page || a.PerPage != b.PerPage || !a.CreatedFrom.Equal(b.CreatedFrom) || !a.CreatedBefore.Equal(b.CreatedBefore) {
 		return false

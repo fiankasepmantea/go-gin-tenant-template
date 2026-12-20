@@ -57,7 +57,8 @@ func NewHandler(svc *Service, imp *Importer, mw ...gin.HandlerFunc) *Handler {
 }
 
 var userPolicy = request.ListPolicy{
-	Filterable: []string{"username", "email", "name", "is_active", "group_id", "unit_id"},
+	Filterable: []string{"is_active", "group_id", "unit_id"},
+	Contains:   []string{"username", "email", "name"},
 	Sortable:   []string{"username", "email", "name", "created_at"},
 }
 
@@ -73,6 +74,9 @@ func (h *Handler) RegisterRoutes(rg *gin.RouterGroup) {
 	g.PATCH("/:id", h.update)
 	g.DELETE("/:id", h.remove)
 	g.POST("/:id/password", h.setPassword)
+	g.PUT("/:id/avatar", h.putPicture)
+	g.DELETE("/:id/avatar", h.deletePicture)
+	g.GET("/:id/transfers", h.transfers)
 }
 
 // Document adds the endpoints to the OpenAPI document.
@@ -90,6 +94,9 @@ func (h *Handler) Document(d *openapi.Doc) {
 	for _, c := range userPolicy.Filterable {
 		q = append(q, openapi.Param{Name: c, Description: "equality filter"})
 	}
+	for _, c := range userPolicy.Contains {
+		q = append(q, openapi.Param{Name: c, Description: "contains the text, ignoring case"})
+	}
 	d.Add(openapi.Op{Method: "GET", Path: h.base, Summary: "List users of the tenant", Tag: tag, Result: u, Kind: openapi.List, Query: q})
 	d.Add(openapi.Op{Method: "GET", Path: h.base + "/:id", Summary: "Get a user", Tag: tag, Result: u})
 	d.Add(openapi.Op{Method: "POST", Path: h.base, Summary: "Create a user in the tenant", Tag: tag, Body: createInput{}, Result: u, Status: 201})
@@ -100,6 +107,7 @@ func (h *Handler) Document(d *openapi.Doc) {
 		Summary: "Create many users from an .xlsx file (multipart/form-data, field file; dry_run=true only checks). All or nothing: any invalid row, nothing is created",
 		Upload:  &openapi.Upload{File: "file", Fields: []openapi.Param{{Name: "dry_run", Description: "true: check the file, create nothing"}}}})
 	d.Add(openapi.Op{Method: "POST", Path: h.base + "/:id/password", Summary: "Set a new password for a user and end the sessions", Tag: tag, Body: passwordInput{}, Kind: openapi.Message})
+	h.documentProfile(d)
 }
 
 func (h *Handler) list(c *gin.Context) {
@@ -194,7 +202,9 @@ func (h *Handler) setPassword(c *gin.Context) {
 }
 
 // actor is the id of the user who makes the request.
-func (h *Handler) actor(c *gin.Context) string {
+func (h *Handler) actor(c *gin.Context) string { return actorOf(c) }
+
+func actorOf(c *gin.Context) string {
 	if claims, ok := middleware.ClaimsFrom(c); ok {
 		return claims.UserID
 	}
@@ -202,8 +212,17 @@ func (h *Handler) actor(c *gin.Context) string {
 }
 
 // fail turns the errors of the service into responses; everything else goes through response.Fail.
-func (h *Handler) fail(c *gin.Context, err error) {
+func (h *Handler) fail(c *gin.Context, err error) { failUser(c, err) }
+
+func failUser(c *gin.Context, err error) {
 	switch {
+	case errors.Is(err, ErrNotImage):
+		response.Fail(c, &response.Error{
+			Code: response.CodeValidationFailed, Message: "The file must be an image (PNG, JPEG, GIF or WebP).",
+			Details: []response.FieldError{{Field: "file", Rule: "type"}},
+		})
+	case errors.Is(err, ErrNoPictures):
+		response.Abort(c, response.CodeNotFound, "Pictures are not available.")
 	case errors.Is(err, ErrOwnAccount):
 		response.Abort(c, response.CodeForbidden, "You cannot deactivate or delete your own account.")
 	case errors.Is(err, ErrOutsideGroup):

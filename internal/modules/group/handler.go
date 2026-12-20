@@ -13,12 +13,15 @@ type createInput struct {
 	Description string `json:"description" binding:"max=500"`
 	// UserVisibility: "tenant" (default) shows members every user of the tenant, "group" only their own group, "unit" their own unit and the units below it.
 	UserVisibility string `json:"user_visibility" binding:"omitempty,oneof=tenant group unit"`
+	// DefaultRank: the rank a new user of the group starts with (0-1000, default 0).
+	DefaultRank int `json:"default_rank" binding:"min=0,max=1000"`
 }
 
 type updateInput struct { // pointers: nil means "not sent"
 	Name           *string `json:"name" binding:"omitempty,min=1,max=100"`
 	Description    *string `json:"description" binding:"omitempty,max=500"`
 	UserVisibility *string `json:"user_visibility" binding:"omitempty,oneof=tenant group unit"`
+	DefaultRank    *int    `json:"default_rank" binding:"omitempty,min=0,max=1000"`
 }
 
 // Handler serves /groups with the standard endpoints of crud.Handler. It reads the request and writes the
@@ -34,9 +37,10 @@ func NewHandler(svc *Service, mw ...gin.HandlerFunc) *Handler {
 	h := crud.New(crud.Config[Group, *Group, createInput, updateInput]{
 		Store:      svc,
 		Filterable: []string{"name"},
+		Contains:   []string{"name"},
 		Sortable:   []string{"name", "created_at"},
 		Build: func(in createInput) *Group {
-			return &Group{Name: in.Name, Description: in.Description, UserVisibility: in.UserVisibility}
+			return &Group{Name: in.Name, Description: in.Description, UserVisibility: in.UserVisibility, DefaultRank: in.DefaultRank}
 		},
 		Changes: func(in updateInput) map[string]any {
 			m := map[string]any{}
@@ -48,6 +52,9 @@ func NewHandler(svc *Service, mw ...gin.HandlerFunc) *Handler {
 			}
 			if in.UserVisibility != nil {
 				m["user_visibility"] = *in.UserVisibility
+			}
+			if in.DefaultRank != nil {
+				m["default_rank"] = *in.DefaultRank
 			}
 			return m
 		},

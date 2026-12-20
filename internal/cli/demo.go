@@ -15,6 +15,7 @@ import (
 // demoGroup, demoUser and demoTenant describe the data of `tenantctl demo seed`.
 type demoGroup struct {
 	Name, Description, Visibility string
+	DefaultRank                   int      // rank a new member gets when none is given
 	All                           bool     // every endpoint that can be granted
 	Endpoints                     []string // otherwise these, as "METHOD /route/pattern"
 }
@@ -40,6 +41,9 @@ const (
 	routeUserByID = "/api/v1/users/:id"
 	routeGroups   = "/api/v1/groups"
 	routeUnits    = "/api/v1/units"
+
+	routeTransfers = "/api/v1/users/:id/transfers"
+	routeAvatar    = "/api/v1/users/:id/avatar"
 )
 
 // demoPlan is what `demo seed` creates for the tenant code: a main tenant with an administrator and two limited
@@ -82,10 +86,12 @@ func demoPlan(code string) []demoTenant {
 			Code: code + "-mabes", Name: "Demo Organisation",
 			Groups: []demoGroup{
 				{Name: "admin", Description: "Full access, including the units", Visibility: group.VisibilityTenant, All: true},
-				{Name: "komando", Description: "Sees the own unit and every unit below, never above or beside", Visibility: group.VisibilityUnit,
+				{Name: "komando", Description: "Sees the own unit and every unit below, never above or beside", Visibility: group.VisibilityUnit, DefaultRank: 5,
 					Endpoints: []string{"GET " + routeUsers, "GET " + routeUserByID, "POST " + routeUsers, "PATCH " + routeUserByID,
 						// read only: the pickers of the user form list the groups and the units
-						"GET " + routeGroups, "GET " + routeUnits}},
+						"GET " + routeGroups, "GET " + routeUnits,
+						// the history of moves and the picture of the users they manage
+						"GET " + routeTransfers, "PUT " + routeAvatar, "DELETE " + routeAvatar}},
 			},
 			Units: []demoUnit{
 				{"1", "Mabes"},
@@ -131,6 +137,9 @@ func (p *Provisioner) SeedDemo(ctx context.Context, code, plainPassword string, 
 			}
 			if err != nil {
 				return fmt.Errorf("group %s/%s: %w", t.Code, g.Name, err)
+			}
+			if err := p.SetGroupDefaultRank(ctx, t.Code, g.Name, g.DefaultRank); err != nil {
+				return fmt.Errorf("default rank %s/%s: %w", t.Code, g.Name, err)
 			}
 			if _, err := p.GrantEndpoints(ctx, t.Code, g.Name, g.All, g.Endpoints); err != nil {
 				return fmt.Errorf("grants %s/%s: %w", t.Code, g.Name, err)

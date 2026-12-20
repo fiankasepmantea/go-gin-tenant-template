@@ -385,6 +385,56 @@ func (r *Repository) UnitCodeOf(ctx context.Context, unitID string) (string, err
 	return rows[0], nil
 }
 
+// DefaultRankOf returns default_rank of a group of the tenant in the context. An unknown group gives 0: creating
+// the user then fails on the group itself, which is the clearer error.
+func (r *Repository) DefaultRankOf(ctx context.Context, groupID string) (int, error) {
+	tid, ok := tenant.IDFrom(ctx)
+	if !ok {
+		return 0, core.ErrNoTenant
+	}
+	var rows []int
+	err := database.From(ctx, r.db).Table("groups").
+		Where("tenant_id = ? AND group_id = ? AND deleted_at IS NULL", tid, groupID).
+		Limit(1).Pluck("default_rank", &rows).Error
+	if err != nil {
+		return 0, fmt.Errorf("users: read default rank: %w", err)
+	}
+	if len(rows) == 0 {
+		return 0, nil
+	}
+	return rows[0], nil
+}
+
+// RecordTransfer stores one move of a user in the tenant of the context.
+func (r *Repository) RecordTransfer(ctx context.Context, t *Transfer) error {
+	tid, ok := tenant.IDFrom(ctx)
+	if !ok {
+		return core.ErrNoTenant
+	}
+	t.ID = idgen.New()
+	t.TenantID = tid
+	if err := database.From(ctx, r.db).Create(t).Error; err != nil {
+		return fmt.Errorf("users: record transfer: %w", err)
+	}
+	return nil
+}
+
+// ListTransfers lists the moves of a user, newest first (at most 200).
+func (r *Repository) ListTransfers(ctx context.Context, userID string) ([]Transfer, error) {
+	tid, ok := tenant.IDFrom(ctx)
+	if !ok {
+		return nil, core.ErrNoTenant
+	}
+	rows := []Transfer{}
+	err := database.From(ctx, r.db).
+		Where("tenant_id = ? AND user_id = ?", tid, userID).
+		Order("created_at DESC, transfer_id DESC").Limit(200).Find(&rows).Error
+	if err != nil {
+		return nil, fmt.Errorf("users: list transfers: %w", err)
+	}
+	return rows, nil
+}
+
 // ViewerOf tells what the user (the one making a request) may see in the user list: the group of the user and
 // whether the group limits the list to its own members. Only a group that says "tenant" lifts the limit, so a
 // user without a group, or with a group that is gone, sees only themselves. Same tenant as the context.

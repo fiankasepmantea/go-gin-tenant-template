@@ -24,6 +24,9 @@ func TestRoutes(t *testing.T) {
 		"DELETE /api/v1/groups/:id",
 		"GET /api/v1/groups/:id/permissions",
 		"PUT /api/v1/groups/:id/permissions",
+		"PUT /api/v1/users/:id/avatar",
+		"DELETE /api/v1/users/:id/avatar",
+		"GET /api/v1/users/:id/transfers",
 		"GET /api/v1/rbac/endpoints",
 	} {
 		if !slices.Contains(got, want) {

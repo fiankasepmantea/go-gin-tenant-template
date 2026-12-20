@@ -86,12 +86,22 @@ func (r *Repository[T, P]) GetByID(ctx context.Context, id string) (P, error) {
 	return e, nil
 }
 
-// Filter is a condition on one column: equality, or "at most" when AtMost is set. All filters of a query are
-// combined with AND. The HTTP layer only builds equality filters; AtMost is for code that limits a list.
+// Filter is a condition on one column: equality, "at most" when AtMost is set, or "contains the text, ignoring
+// case" when Like is set (Value must then be a string; % and _ in it are plain characters). All filters of a
+// query are combined with AND. The HTTP layer builds equality and Like filters; AtMost is for code that limits
+// a list.
 type Filter struct {
 	Column string
 	Value  any
 	AtMost bool
+	Like   bool
+}
+
+// likePattern turns text into a pattern for "contains": the characters that mean something to LIKE (\, % and _)
+// are escaped with a backslash.
+func likePattern(text string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return "%" + r.Replace(text) + "%"
 }
 
 // Condition is a raw SQL condition with placeholders, for limits a plain column filter cannot express (for
@@ -164,6 +174,14 @@ func scope(conn *gorm.DB, table string, p ListParams) (*gorm.DB, error) {
 			return nil, err
 		}
 		col := clause.Column{Table: table, Name: f.Column}
+		if f.Like {
+			text, ok := f.Value.(string)
+			if !ok {
+				return nil, fmt.Errorf("%w: %q needs a text value", ErrInvalidColumn, f.Column)
+			}
+			conn = conn.Where(clause.Expr{SQL: "? ILIKE ? ESCAPE '\\'", Vars: []any{col, likePattern(text)}})
+			continue
+		}
 		if f.AtMost {
 			conn = conn.Where(clause.Lte{Column: col, Value: f.Value})
 		} else {

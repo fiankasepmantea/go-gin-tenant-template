@@ -555,3 +555,98 @@ func TestUsersAPI_ExtraGroups(t *testing.T) {
 		t.Fatal("the primary group is not an extra group")
 	}
 }
+
+// A move between units or groups leaves a history; the picture of a user is a file of the tenant, shown to the
+// users who see that person; the default rank of a group fills the rank of a new member; text filters contain.
+func TestUsersAPI_ProfileTransfersAndPicture(t *testing.T) {
+	e, admin := userAdmin(t)
+	ctx := context.Background()
+	const base = "/api/v1/users"
+
+	ga, err := e.prov.CreateGroupWith(ctx, "tokoa", "polres", "", "tenant")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gb, err := e.prov.CreateGroupWith(ctx, "tokoa", "polsek", "", "tenant")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.prov.SetGroupDefaultRank(ctx, "tokoa", "polsek", 30); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.prov.SetGroupDefaultRank(ctx, "tokoa", "polsek", 5000); err == nil {
+		t.Fatal("a default rank above 1000 must be refused")
+	}
+	settle()
+
+	// the rank of a new member comes from the group when none is sent, and an explicit rank wins
+	res := call(t, e.r, http.MethodPost, base, admin,
+		`{"username":"andi","email":"andi@x.test","name":"Andi Satu","password":"password-of-andi-aaa","group_id":"`+gb.ID+`"}`)
+	if res.Status != 201 || !strings.Contains(res.Raw, `"group_rank":30`) {
+		t.Fatalf("default rank: %d %s", res.Status, res.Raw)
+	}
+	andi := userID(t, res)
+	res = call(t, e.r, http.MethodPost, base, admin,
+		`{"username":"budi2","email":"budi2@x.test","name":"Budi Dua","password":"password-of-budi-aaa","group_id":"`+gb.ID+`","group_rank":7}`)
+	if res.Status != 201 || !strings.Contains(res.Raw, `"group_rank":7`) {
+		t.Fatalf("explicit rank: %d %s", res.Status, res.Raw)
+	}
+
+	// text filters contain the text, ignoring case; % and _ are plain characters
+	got := page2(t, call(t, e.r, http.MethodGet, base+"?name=SATU", admin, ""))
+	if len(got) != 1 || got[0].Username != "andi" {
+		t.Fatalf("contains filter: %+v", got)
+	}
+	if got := page2(t, call(t, e.r, http.MethodGet, base+"?username=%25", admin, "")); len(got) != 0 {
+		t.Fatalf("a percent sign is not a wildcard: %+v", got)
+	}
+
+	// a move is recorded, newest first; nothing is recorded when neither group nor unit changes
+	if res := call(t, e.r, http.MethodPatch, base+"/"+andi, admin, `{"name":"Andi Satu B"}`); res.Status != 200 {
+		t.Fatalf("rename: %d %s", res.Status, res.Raw)
+	}
+	if res := call(t, e.r, http.MethodPatch, base+"/"+andi, admin, `{"group_id":"`+ga.ID+`"}`); res.Status != 200 {
+		t.Fatalf("move: %d %s", res.Status, res.Raw)
+	}
+	res = call(t, e.r, http.MethodGet, base+"/"+andi+"/transfers", admin, "")
+	var moves []struct {
+		From *string `json:"from_group_name"`
+		To   *string `json:"to_group_name"`
+	}
+	mustJSON(t, res.Body.Data, &moves)
+	if res.Status != 200 || len(moves) != 1 || moves[0].From == nil || *moves[0].From != "polsek" || moves[0].To == nil || *moves[0].To != "polres" {
+		t.Fatalf("transfers: %d %s", res.Status, res.Raw)
+	}
+
+	// the picture: an image is kept, anything else is refused, the old picture goes when a new one is set
+	body, ct := form(t, "me.png", pngBytes(64))
+	res = call(t, e.r, http.MethodPut, base+"/"+andi+"/avatar", admin, body, "Content-Type", ct)
+	if res.Status != 200 || !strings.Contains(res.Raw, `"avatar_file_id":"`) {
+		t.Fatalf("set picture: %d %s", res.Status, res.Raw)
+	}
+	body, ct = form(t, "notes.txt", []byte("not an image at all"))
+	if res := call(t, e.r, http.MethodPut, base+"/"+andi+"/avatar", admin, body, "Content-Type", ct); res.Status != 422 {
+		t.Fatalf("text as picture: %d %s", res.Status, res.Raw)
+	}
+	body, ct = form(t, "doc.pdf", []byte("%PDF-1.4\n%fake"))
+	if res := call(t, e.r, http.MethodPut, base+"/"+andi+"/avatar", admin, body, "Content-Type", ct); res.Status != 422 {
+		t.Fatalf("pdf as picture: %d %s", res.Status, res.Raw)
+	}
+	img := e.raw(t, "/api/v1/auth/users/"+andi+"/avatar", admin)
+	if img.Code != 200 || img.Header().Get("Content-Type") != "image/png" || img.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("read picture: %d %v", img.Code, img.Header())
+	}
+
+	// who am I
+	me := call(t, e.r, http.MethodGet, "/api/v1/auth/profile", admin, "")
+	if me.Status != 200 || !strings.Contains(me.Raw, `"username":"alice"`) {
+		t.Fatalf("profile: %d %s", me.Status, me.Raw)
+	}
+
+	if res := call(t, e.r, http.MethodDelete, base+"/"+andi+"/avatar", admin, ""); res.Status != 200 || strings.Contains(res.Raw, `"avatar_file_id":"`) {
+		t.Fatalf("remove picture: %d %s", res.Status, res.Raw)
+	}
+	if got := e.raw(t, "/api/v1/auth/users/"+andi+"/avatar", admin).Code; got != 404 {
+		t.Fatalf("picture after removal: %d", got)
+	}
+}

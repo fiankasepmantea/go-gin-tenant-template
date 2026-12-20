@@ -21,10 +21,12 @@ type Group struct {
 	Name        string `gorm:"column:name" json:"name"`
 	Description string `gorm:"column:description" json:"description"`
 	// UserVisibility is VisibilityTenant, VisibilityGroup or VisibilityUnit. The default tag keeps a Group built without it valid.
-	UserVisibility string         `gorm:"column:user_visibility;default:tenant" json:"user_visibility"`
-	CreatedAt      time.Time      `gorm:"column:created_at" json:"created_at"`
-	UpdatedAt      time.Time      `gorm:"column:updated_at" json:"updated_at"`
-	DeletedAt      gorm.DeletedAt `gorm:"column:deleted_at;index" json:"-"`
+	UserVisibility string `gorm:"column:user_visibility;default:tenant" json:"user_visibility"`
+	// DefaultRank (0-1000) is the rank a new user of the group starts with; the form of a user fills it in.
+	DefaultRank int            `gorm:"column:default_rank" json:"default_rank"`
+	CreatedAt   time.Time      `gorm:"column:created_at" json:"created_at"`
+	UpdatedAt   time.Time      `gorm:"column:updated_at" json:"updated_at"`
+	DeletedAt   gorm.DeletedAt `gorm:"column:deleted_at;index" json:"-"`
 }
 
 func (*Group) TableName() string       { return "groups" }

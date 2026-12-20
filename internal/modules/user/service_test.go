@@ -3,6 +3,9 @@ package user
 import (
 	"context"
 	"errors"
+	"io"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -23,7 +26,20 @@ type fakeStore struct {
 	units   map[string]string // unit id -> code, for UnitCodeOf
 	extra   []string          // what SetExtraGroups was last given
 	extraOn bool              // SetExtraGroups was called
+
+	defaults  map[string]int // group id -> default rank, for DefaultRankOf
+	moves     []*Transfer    // what RecordTransfer was given
+	recordErr error          // what RecordTransfer returns
 }
+
+func (f *fakeStore) DefaultRankOf(_ context.Context, id string) (int, error) {
+	return f.defaults[id], f.err
+}
+func (f *fakeStore) RecordTransfer(_ context.Context, t *Transfer) error {
+	f.moves = append(f.moves, t)
+	return f.recordErr
+}
+func (f *fakeStore) ListTransfers(context.Context, string) ([]Transfer, error) { return nil, f.err }
 
 func (f *fakeStore) SetExtraGroups(_ context.Context, _ string, ids []string) error {
 	f.extra, f.extraOn = ids, true
@@ -708,3 +724,277 @@ func TestService_ExtraGroups(t *testing.T) {
 		}
 	})
 }
+
+func TestService_DefaultRank(t *testing.T) {
+	ctx := context.Background()
+	g := strp("g1")
+	in := func(rank *int) CreateInput {
+		return CreateInput{Username: "ani", Password: "a-long-enough-password", GroupID: g, GroupRank: rank}
+	}
+	five, thirty := 5, 30
+
+	t.Run("a new user starts with the default rank of the group", func(t *testing.T) {
+		s, st, _ := newSvc()
+		st.defaults = map[string]int{"g1": 30}
+		if _, err := s.CreateAs(ctx, "admin", in(nil)); err != nil || st.created.GroupRank != 30 {
+			t.Errorf("err = %v, rank = %v, want 30", err, st.created)
+		}
+	})
+	t.Run("a rank that is sent wins", func(t *testing.T) {
+		s, st, _ := newSvc()
+		st.defaults = map[string]int{"g1": 30}
+		if _, err := s.CreateAs(ctx, "admin", in(&five)); err != nil || st.created.GroupRank != 5 {
+			t.Errorf("err = %v, created = %+v, want rank 5", err, st.created)
+		}
+	})
+	t.Run("without a group the rank is 0", func(t *testing.T) {
+		s, st, _ := newSvc()
+		st.defaults = map[string]int{"g1": 30}
+		if _, err := s.CreateAs(ctx, "admin", CreateInput{Username: "ani", Password: "a-long-enough-password"}); err != nil || st.created.GroupRank != 0 {
+			t.Errorf("err = %v, created = %+v, want rank 0", err, st.created)
+		}
+	})
+	t.Run("a creator cannot give more than their own rank: the default is lowered, a rank that is sent is refused", func(t *testing.T) {
+		s, st, _ := newSvc()
+		st.viewer = Viewer{UserID: "me", GroupID: g, Rank: 10, Limited: true}
+		st.defaults = map[string]int{"g1": 30}
+		if _, err := s.CreateAs(ctx, "me", in(nil)); err != nil || st.created.GroupRank != 10 {
+			t.Errorf("default: err = %v, created = %+v, want rank 10", err, st.created)
+		}
+		if _, err := s.CreateAs(ctx, "me", in(&thirty)); !errors.Is(err, ErrAboveRank) {
+			t.Errorf("sent: err = %v, want ErrAboveRank", err)
+		}
+	})
+}
+
+// movingStore returns the queued users from GetByID, one per call, then the last one again.
+type movingStore struct {
+	*fakeStore
+	queue []*User
+}
+
+func (m *movingStore) GetByID(_ context.Context, _ string) (*User, error) {
+	u := m.queue[0]
+	if len(m.queue) > 1 {
+		m.queue = m.queue[1:]
+	}
+	return u, nil
+}
+
+func TestService_RecordsTransfers(t *testing.T) {
+	ctx := context.Background()
+	u1, u2 := strp("unit-1"), strp("unit-2")
+	code1, name1, code2, name2 := strp("12345"), strp("Polres Bandung"), strp("1245678"), strp("Polsek Banyumanik")
+	before := &User{ID: "u1", UnitID: u1, UnitCode: code1, UnitName: name1}
+	after := &User{ID: "u1", UnitID: u2, UnitCode: code2, UnitName: name2}
+	newMoving := func(queue ...*User) (*Service, *movingStore) {
+		ms := &movingStore{fakeStore: &fakeStore{}, queue: queue}
+		return NewService(ms, &fakeSessions{}, fakeHasher{}), ms
+	}
+
+	t.Run("a new unit is written to the history", func(t *testing.T) {
+		s, ms := newMoving(before, after)
+		if _, err := s.Update(ctx, "admin", "u1", Changes{UnitID: u2}); err != nil {
+			t.Fatal(err)
+		}
+		if len(ms.moves) != 1 {
+			t.Fatalf("moves = %d, want 1", len(ms.moves))
+		}
+		m := ms.moves[0]
+		if *m.FromUnitCode != "12345" || *m.ToUnitCode != "1245678" || *m.ToUnitName != "Polsek Banyumanik" || m.ChangedBy == nil || *m.ChangedBy != "admin" || m.UserID != "u1" {
+			t.Errorf("move = %+v", m)
+		}
+	})
+	t.Run("the same unit sent back is not a move", func(t *testing.T) {
+		s, ms := newMoving(before, before)
+		if _, err := s.Update(ctx, "admin", "u1", Changes{UnitID: u1}); err != nil || len(ms.moves) != 0 {
+			t.Errorf("err = %v, moves = %d, want none", err, len(ms.moves))
+		}
+	})
+	t.Run("a change of name only is not a move", func(t *testing.T) {
+		s, ms := newMoving(before)
+		name := "New"
+		if _, err := s.Update(ctx, "admin", "u1", Changes{Name: &name}); err != nil || len(ms.moves) != 0 {
+			t.Errorf("err = %v, moves = %d, want none", err, len(ms.moves))
+		}
+	})
+	t.Run("a failure to write the history fails the update", func(t *testing.T) {
+		s, ms := newMoving(before, after)
+		ms.recordErr = errors.New("db down")
+		if _, err := s.Update(ctx, "admin", "u1", Changes{UnitID: u2}); !errors.Is(err, ms.recordErr) {
+			t.Error("want an error")
+		}
+	})
+}
+
+func TestTransferOf(t *testing.T) {
+	g1, g2 := strp("g1"), strp("g2")
+	at := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name          string
+		before, after *User
+		moved         bool
+	}{
+		{"nothing changed", &User{ID: "u"}, &User{ID: "u"}, false},
+		{"group changed", &User{ID: "u", GroupID: g1}, &User{ID: "u", GroupID: g2}, true},
+		{"group removed", &User{ID: "u", GroupID: g1}, &User{ID: "u"}, true},
+		{"unit given", &User{ID: "u"}, &User{ID: "u", UnitID: g1}, true},
+		{"same group", &User{ID: "u", GroupID: g1}, &User{ID: "u", GroupID: strp("g1")}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, moved := transferOf(tt.before, tt.after, "actor", at)
+			if moved != tt.moved {
+				t.Fatalf("moved = %v, want %v", moved, tt.moved)
+			}
+			if moved && (got.UserID != "u" || got.ChangedBy == nil || *got.ChangedBy != "actor" || !got.CreatedAt.Equal(at)) {
+				t.Errorf("transfer = %+v", got)
+			}
+		})
+	}
+	if got, _ := transferOf(&User{ID: "u"}, &User{ID: "u", UnitID: g1}, "", at); got.ChangedBy != nil {
+		t.Error("without an actor, ChangedBy must stay nil")
+	}
+}
+
+// fakePictures keeps pictures in memory.
+type fakePictures struct {
+	stored   []string // file ids handed out
+	removed  []string
+	notImage bool
+	counter  int
+}
+
+func (f *fakePictures) Store(_ context.Context, _, _ string, content io.Reader) (string, error) {
+	if _, err := io.ReadAll(content); err != nil {
+		return "", err
+	}
+	if f.notImage {
+		return "", ErrNotImage
+	}
+	f.counter++
+	id := "file-" + strconv.Itoa(f.counter)
+	f.stored = append(f.stored, id)
+	return id, nil
+}
+
+func (f *fakePictures) Open(_ context.Context, id string) (string, int64, io.ReadCloser, error) {
+	if !slices.Contains(f.stored, id) {
+		return "", 0, nil, core.ErrNotFound
+	}
+	return "image/png", 3, io.NopCloser(strings.NewReader("png")), nil
+}
+
+func (f *fakePictures) Remove(_ context.Context, id string) error {
+	f.removed = append(f.removed, id)
+	return nil
+}
+
+func TestService_Pictures(t *testing.T) {
+	ctx := context.Background()
+	g := strp("g1")
+
+	t.Run("without pictures configured everything says so", func(t *testing.T) {
+		s, _, _ := newSvc()
+		if _, err := s.SetPictureAs(ctx, "admin", "u1", "a.png", strings.NewReader("x")); !errors.Is(err, ErrNoPictures) {
+			t.Errorf("set: err = %v", err)
+		}
+		if _, err := s.OpenPictureAs(ctx, "admin", "u1"); !errors.Is(err, ErrNoPictures) {
+			t.Errorf("open: err = %v", err)
+		}
+	})
+
+	t.Run("a new picture is stored, set on the user and replaces the old one", func(t *testing.T) {
+		s, st, _ := newSvc()
+		fp := &fakePictures{}
+		s.WithPictures(fp)
+		st.users = map[string]*User{"u1": {ID: "u1", AvatarFileID: strp("old-file")}}
+		if _, err := s.SetPictureAs(ctx, "admin", "u1", "a.png", strings.NewReader("x")); err != nil {
+			t.Fatal(err)
+		}
+		if st.changed["avatar_file_id"] != "file-1" {
+			t.Errorf("changed = %v", st.changed)
+		}
+		if len(fp.removed) != 1 || fp.removed[0] != "old-file" {
+			t.Errorf("removed = %v, want [old-file]", fp.removed)
+		}
+	})
+
+	t.Run("a file that is not an image changes nothing", func(t *testing.T) {
+		s, st, _ := newSvc()
+		s.WithPictures(&fakePictures{notImage: true})
+		if _, err := s.SetPictureAs(ctx, "admin", "u1", "a.pdf", strings.NewReader("x")); !errors.Is(err, ErrNotImage) {
+			t.Errorf("err = %v, want ErrNotImage", err)
+		}
+		if st.changed != nil {
+			t.Errorf("changed = %v, want nothing", st.changed)
+		}
+	})
+
+	t.Run("when the user cannot be updated the new picture is removed again", func(t *testing.T) {
+		_, st, _ := newSvc()
+		fp := &fakePictures{}
+		st.users = map[string]*User{"u1": {ID: "u1"}}
+		boom := errors.New("db down")
+		ws := &failingUpdate{fakeStore: st, err: boom}
+		s2 := NewService(ws, &fakeSessions{}, fakeHasher{}).WithPictures(fp)
+		if _, err := s2.SetPictureAs(ctx, "admin", "u1", "a.png", strings.NewReader("x")); !errors.Is(err, boom) {
+			t.Fatalf("err = %v", err)
+		}
+		if len(fp.removed) != 1 || fp.removed[0] != "file-1" {
+			t.Errorf("removed = %v, want [file-1]", fp.removed)
+		}
+	})
+
+	t.Run("a limited viewer cannot change the picture of a user of another group, or see one they do not see", func(t *testing.T) {
+		s, st, _ := newSvc()
+		s.WithPictures(&fakePictures{})
+		st.viewer = Viewer{UserID: "me", GroupID: g, Rank: 5, Limited: true}
+		st.users = map[string]*User{"other": {ID: "other", GroupID: strp("g2"), AvatarFileID: strp("file-9")}}
+		if _, err := s.SetPictureAs(ctx, "me", "other", "a.png", strings.NewReader("x")); !errors.Is(err, core.ErrNotFound) {
+			t.Errorf("set: err = %v, want not found", err)
+		}
+		if _, err := s.OpenPictureAs(ctx, "me", "other"); !errors.Is(err, core.ErrNotFound) {
+			t.Errorf("open: err = %v, want not found", err)
+		}
+	})
+
+	t.Run("open gives the picture, or not found when there is none", func(t *testing.T) {
+		s, st, _ := newSvc()
+		fp := &fakePictures{stored: []string{"file-1"}}
+		s.WithPictures(fp)
+		st.users = map[string]*User{"with": {ID: "with", AvatarFileID: strp("file-1")}, "without": {ID: "without"}}
+		p, err := s.OpenPictureAs(ctx, "admin", "with")
+		if err != nil || p.ContentType != "image/png" || p.Size != 3 {
+			t.Fatalf("p = %+v, err = %v", p, err)
+		}
+		_ = p.Content.Close()
+		if _, err := s.OpenPictureAs(ctx, "admin", "without"); !errors.Is(err, core.ErrNotFound) {
+			t.Errorf("err = %v, want not found", err)
+		}
+	})
+
+	t.Run("remove clears the column and deletes the file", func(t *testing.T) {
+		s, st, _ := newSvc()
+		fp := &fakePictures{}
+		s.WithPictures(fp)
+		st.users = map[string]*User{"u1": {ID: "u1", AvatarFileID: strp("file-1")}}
+		if _, err := s.RemovePictureAs(ctx, "admin", "u1"); err != nil {
+			t.Fatal(err)
+		}
+		if v, ok := st.changed["avatar_file_id"]; !ok || v != nil {
+			t.Errorf("changed = %v, want avatar_file_id nil", st.changed)
+		}
+		if len(fp.removed) != 1 || fp.removed[0] != "file-1" {
+			t.Errorf("removed = %v", fp.removed)
+		}
+	})
+}
+
+// failingUpdate is a fakeStore whose Update fails.
+type failingUpdate struct {
+	*fakeStore
+	err error
+}
+
+func (f *failingUpdate) Update(context.Context, string, map[string]any) error { return f.err }

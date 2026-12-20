@@ -29,6 +29,7 @@ func NewHandler(svc *Service, mw ...gin.HandlerFunc) *Handler {
 	h := crud.New(crud.Config[Unit, *Unit, createInput, updateInput]{
 		Store:      svc,
 		Filterable: []string{"code", "name"},
+		Contains:   []string{"name"},
 		Sortable:   []string{"code", "name", "created_at"},
 		Build: func(in createInput) *Unit {
 			return &Unit{Code: in.Code, Name: in.Name}

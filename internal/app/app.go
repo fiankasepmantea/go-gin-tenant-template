@@ -65,10 +65,13 @@ func Modules(d Deps) []rest.Module {
 		auth.WithAccount(d.Account)
 	}
 
+	users, usersSelf := userModule(d, chain, files)
+
 	return []rest.Module{
 		auth,
 		group.NewHandler(group.NewService(group.NewRepository(d.DB)), chain...),
-		userModule(d, chain),
+		users,
+		usersSelf,
 		unit.NewHandler(unit.NewService(unit.NewRepository(d.DB)), chain...),
 		rbac.NewHandler(rbacSvc, group.NewRepository(d.DB), rbac.NewRepository(d.DB), chain...),
 		file.NewHandler(files, chain...),
@@ -128,9 +131,9 @@ func Routes(modules []rest.Module) []endpoint.Route {
 }
 
 // userModule wires /users with its importer. The importer finds groups by name through the group repository.
-func userModule(d Deps, chain []gin.HandlerFunc) *user.Handler {
+func userModule(d Deps, chain []gin.HandlerFunc, files *file.Service) (*user.Handler, *user.SelfHandler) {
 	users := user.NewRepository(d.DB)
-	svc := user.NewService(users, session.NewRepository(d.DB), d.Hasher)
+	svc := user.NewService(users, session.NewRepository(d.DB), d.Hasher).WithPictures(pictures{files: files})
 	groups := group.NewRepository(d.DB)
 	lookup := func(ctx context.Context, name string) (string, error) {
 		g, err := groups.FindByName(ctx, name)
@@ -139,5 +142,6 @@ func userModule(d Deps, chain []gin.HandlerFunc) *user.Handler {
 		}
 		return g.ID, nil
 	}
-	return user.NewHandler(svc, user.NewImporter(svc, users, lookup), chain...)
+	// /auth/profile and the pictures need a login and the tenant transaction, but no grant (authn, tenantTx).
+	return user.NewHandler(svc, user.NewImporter(svc, users, lookup), chain...), user.NewSelfHandler(svc, chain[:2]...)
 }
