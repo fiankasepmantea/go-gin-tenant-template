@@ -11,11 +11,13 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/appversion"
+	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/branding"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/endpoint"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/file"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/group"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/rbac"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/session"
+	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/tenant"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/unit"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/user"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/auth"
@@ -75,8 +77,20 @@ func Modules(d Deps) []rest.Module {
 		unit.NewHandler(unit.NewService(unit.NewRepository(d.DB)), chain...),
 		rbac.NewHandler(rbacSvc, group.NewRepository(d.DB), rbac.NewRepository(d.DB), chain...),
 		file.NewHandler(files, chain...),
+		branding.NewHandler(branding.NewService(tenant.NewRepository(d.DB), logos{files: files}, tenantRun(d)), chain...),
 		appversion.NewHandler(appversion.NewService(appversion.NewRepository(d.DB), d.Storage, appversion.Options{MaxPackageBytes: d.MaxAPK, Log: d.Log}), chain...),
 		// tenantctl:modules (`tenantctl make:module` adds new modules above this line; keep it)
+	}
+}
+
+// tenantRun opens a transaction bound to a tenant on the database of the tenant: through the router when there is
+// one. The public routes of branding use it to read a logo before anybody has signed in.
+func tenantRun(d Deps) branding.Tx {
+	if d.Router != nil {
+		return d.Router.InTenantTx
+	}
+	return func(ctx context.Context, level string, fn func(ctx context.Context) error) error {
+		return database.InTenantTx(ctx, d.DB, level, fn)
 	}
 }
 

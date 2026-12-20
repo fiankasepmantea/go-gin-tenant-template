@@ -38,9 +38,10 @@ created with the CLI (`tenantctl user create`).
   file of the tenant (purpose `avatar`) and removes the old one; `DELETE /users/:id/avatar` removes it. The user carries
   `avatar_file_id`. A person who may change the user may change the picture. A non-image is 422.
   `GET /auth/users/:id/avatar` streams the picture to anyone who can see the user (no grant needed, 404 when none).
+- **Search**: `GET /users?q=text` finds users whose name, username, email, unit name or group name contains the text (ignoring case). The column filters `name`, `username` and `email` still work, one column each.
 - **Who am I**: `GET /auth/profile` returns the signed-in user with group, level, unit and picture (no grant needed).
 - **History of moves**: when `unit_id` or `group_id` of a user changes, the API records the old and the new unit and group
-  (names and codes as they were, so renames do not rewrite history). `GET /users/:id/transfers` lists them, newest
+  (names and codes as they were, so renames do not rewrite history). each row has `user_transfer_id` and `user_transfer_unique`. `GET /users/:id/transfers` lists them, newest
   first (at most 200). A move to a unit outside the tree of the person who makes it is refused as usual.
 - **Units (one tenant per organisation)**: an organisation such as Mabes Polri is one tenant, and its structure is a
   tree of units inside it. A unit has a `code` of 1-30 digits and a `name` (`/api/v1/units`, administrators only: the

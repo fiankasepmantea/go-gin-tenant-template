@@ -35,7 +35,7 @@ func (r *Repository) CountUsers(ctx context.Context, groupID string) (int64, err
 		WHERE u.tenant_id = ? AND u.deleted_at IS NULL
 		  AND (u.group_id = ? OR EXISTS (
 		       SELECT 1 FROM user_groups ug
-		       WHERE ug.tenant_id = u.tenant_id AND ug.user_id = u.user_id AND ug.group_id = ?))`,
+		       WHERE ug.tenant_id = u.tenant_id AND ug.user_id = u.user_id AND ug.group_id = ? AND ug.deleted_at IS NULL))`,
 		tid, groupID, groupID).Scan(&n).Error
 	return n, err
 }

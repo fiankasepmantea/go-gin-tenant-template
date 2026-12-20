@@ -297,6 +297,19 @@ func (s *Service) ListVisible(ctx context.Context, actorID string, p core.ListPa
 	case v.Limited:
 		p.Filters = v.restrict(p.Filters)
 	}
+	if p.Search != "" {
+		tid, ok := tenant.IDFrom(ctx)
+		if !ok {
+			return core.Page[User]{}, core.ErrNoTenant
+		}
+		like := core.LikePattern(p.Search)
+		p.Conditions = append(p.Conditions, core.Condition{
+			SQL: `(users.name ILIKE ? ESCAPE '\' OR users.username ILIKE ? ESCAPE '\' OR users.email ILIKE ? ESCAPE '\'` +
+				` OR users.unit_id IN (SELECT unit_id FROM units WHERE tenant_id = ? AND deleted_at IS NULL AND name ILIKE ? ESCAPE '\')` +
+				` OR users.group_id IN (SELECT group_id FROM groups WHERE tenant_id = ? AND deleted_at IS NULL AND name ILIKE ? ESCAPE '\'))`,
+			Args: []any{like, like, like, tid, like, tid, like},
+		})
+	}
 	return s.store.List(ctx, p)
 }
 

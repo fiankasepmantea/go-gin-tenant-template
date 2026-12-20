@@ -21,6 +21,7 @@ type ListPolicy struct {
 	Filterable []string // columns usable as ?column=value (equality)
 	Contains   []string // columns usable as ?column=text: the value contains the text, ignoring case
 	Sortable   []string // columns usable in ?sort=
+	Search     bool     // ?q=text is accepted; the module decides where to look (ListParams.Search)
 }
 
 // reserved query parameters of every list.
@@ -48,6 +49,10 @@ func ParseList(c *gin.Context, p ListPolicy) (core.ListParams, error) {
 			return out, bad("Query parameter %q must be given once.", key)
 		}
 		if slices.Contains(reserved, key) {
+			continue
+		}
+		if key == "q" && p.Search {
+			out.Search = strings.TrimSpace(values[0])
 			continue
 		}
 		like := slices.Contains(p.Contains, key)

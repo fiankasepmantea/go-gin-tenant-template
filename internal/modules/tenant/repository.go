@@ -3,6 +3,7 @@ package tenant
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"gorm.io/gorm"
 
@@ -29,6 +30,18 @@ func (r *Repository) FindByCode(ctx context.Context, code string) (*Tenant, erro
 		return nil, mapNotFound(err)
 	}
 	return t, nil
+}
+
+// SetLogo sets (or, with nil, clears) the logo file of the tenant. The caller makes sure the file is the tenant's.
+func (r *Repository) SetLogo(ctx context.Context, tenantID string, fileID *string) error {
+	res := database.From(ctx, r.db).Model(&Tenant{}).Where("tenant_id = ?", tenantID).Update("logo_file_id", fileID)
+	if res.Error != nil {
+		return fmt.Errorf("tenants: set logo: %w", res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return core.ErrNotFound
+	}
+	return nil
 }
 
 func mapNotFound(err error) error {

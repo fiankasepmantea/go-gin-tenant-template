@@ -92,6 +92,20 @@ func TestParseList_Contains(t *testing.T) {
 	}
 }
 
+func TestParseList_Search(t *testing.T) {
+	p := ListPolicy{Search: true}
+	got, err := ParseList(ctxFor("/things?q=%20Cibiru%20"), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Search != "Cibiru" || len(got.Filters) != 0 {
+		t.Errorf("search = %q filters = %+v", got.Search, got.Filters)
+	}
+	if _, err := ParseList(ctxFor("/things?q=x"), ListPolicy{}); err == nil {
+		t.Error("q must be refused where the resource has no search")
+	}
+}
+
 func equalParams(a, b core.ListParams) bool {
 	if a.Page != b.Page || a.PerPage != b.PerPage || !a.CreatedFrom.Equal(b.CreatedFrom) || !a.CreatedBefore.Equal(b.CreatedBefore) {
 		return false
