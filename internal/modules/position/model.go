@@ -1,4 +1,4 @@
-// Package position is the "position" (jabatan) business module: the master list of the jobs of a tenant, each with
+// Package position is the "position" business module: the master list of the jobs of a tenant, each with
 // a level from 0 to 1000 (higher is more senior). A user holds one position, and the level of the user is the level
 // of the position. Companies and agencies use it the same way.
 package position

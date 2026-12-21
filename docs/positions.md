@@ -1,4 +1,4 @@
-# Positions (jabatan)
+# Positions
 
 A position is a job of your organisation with a **level** from 0 to 1000. A higher level is more senior. The same table serves a
 company (Direktur, Manajer, Supervisor, Staf) and an agency (Komandan, Wakil, Kepala, Anggota).

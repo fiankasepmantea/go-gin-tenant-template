@@ -1,4 +1,4 @@
--- Positions (jabatan): the master list of the jobs of a tenant, each with a level. The level of a user comes from
+-- Positions: the master list of the jobs of a tenant, each with a level. The level of a user comes from
 -- the position (users.group_rank keeps the value in use, so the visibility rules read one column). A higher level
 -- is more senior. Companies and agencies use the same table: Direktur, Manajer, Staf; or Kapolres, Wakapolres, Kasat.
 CREATE TABLE positions (

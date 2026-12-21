@@ -623,7 +623,7 @@ func (p *Provisioner) SyncEndpoints(ctx context.Context, routes []endpoint.Route
 	return res, nil
 }
 
-// CreatePosition adds a position (jabatan) with its level (0-1000, higher is more senior) to the tenant.
+// CreatePosition adds a position with its level (0-1000, higher is more senior) to the tenant.
 func (p *Provisioner) CreatePosition(ctx context.Context, tenantCode, name string, level int) (*position.Position, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || len(name) > 100 {
