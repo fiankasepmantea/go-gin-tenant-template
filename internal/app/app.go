@@ -15,6 +15,7 @@ import (
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/endpoint"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/file"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/group"
+	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/position"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/rbac"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/session"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/tenant"
@@ -75,6 +76,7 @@ func Modules(d Deps) []rest.Module {
 		users,
 		usersSelf,
 		unit.NewHandler(unit.NewService(unit.NewRepository(d.DB)), chain...),
+		position.NewHandler(position.NewService(position.NewRepository(d.DB)), chain...),
 		rbac.NewHandler(rbacSvc, group.NewRepository(d.DB), rbac.NewRepository(d.DB), chain...),
 		file.NewHandler(files, chain...),
 		branding.NewHandler(branding.NewService(tenant.NewRepository(d.DB), logos{files: files}, tenantRun(d)), chain...),

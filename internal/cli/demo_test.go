@@ -39,6 +39,33 @@ func TestDemoPlan(t *testing.T) {
 			}
 			groups[g.Name] = g
 		}
+		held := map[string]bool{}
+		names := map[string]bool{}
+		for _, ps := range tn.Positions {
+			if ps.Name == "" || ps.Level < 0 || ps.Level > 1000 || names[strings.ToLower(ps.Name)] {
+				t.Errorf("%s: position %+v is empty, out of range or repeated", tn.Code, ps)
+			}
+			names[strings.ToLower(ps.Name)] = true
+			for _, h := range ps.Holders {
+				if held[h] {
+					t.Errorf("%s: user %s holds two positions", tn.Code, h)
+				}
+				held[h] = true
+				found := false
+				for _, u := range tn.Users {
+					if u.Username == h {
+						found = true
+						// the level of a user is the level of the position: the demo shows that, so they must agree
+						if u.Rank != ps.Level {
+							t.Errorf("%s: user %s has rank %d but position %s has level %d", tn.Code, h, u.Rank, ps.Name, ps.Level)
+						}
+					}
+				}
+				if !found {
+					t.Errorf("%s: position %s is held by unknown user %q", tn.Code, ps.Name, h)
+				}
+			}
+		}
 		for _, u := range tn.Users {
 			if len(u.Username) < 3 {
 				t.Errorf("username %q is too short", u.Username)
@@ -133,7 +160,7 @@ func TestDemoPlan_CommanderCanUseTheScreens(t *testing.T) {
 	for _, want := range []string{
 		"GET /api/v1/users", "POST /api/v1/users", "PATCH /api/v1/users/:id", "DELETE /api/v1/users/:id", "POST /api/v1/users/import",
 		"GET /api/v1/units", "POST /api/v1/units", "PATCH /api/v1/units/:id", "DELETE /api/v1/units/:id",
-		"GET /api/v1/groups",
+		"GET /api/v1/groups", "GET /api/v1/positions",
 	} {
 		if !have[want] {
 			t.Errorf("komando has no grant for %q", want)

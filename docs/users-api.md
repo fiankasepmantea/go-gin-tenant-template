@@ -39,6 +39,7 @@ created with the CLI (`tenantctl user create`).
   `avatar_file_id`. A person who may change the user may change the picture. A non-image is 422.
   `GET /auth/users/:id/avatar` streams the picture to anyone who can see the user (no grant needed, 404 when none).
 - **Search**: `GET /users?q=text` finds users whose name, username, email, unit name or group name contains the text (ignoring case). The column filters `name`, `username` and `email` still work, one column each.
+- **Position**: a user has `position_id` (the response also carries `position_name`). A new user takes the level of the position unless `group_rank` is sent; changing the position of a user sets the level too, unless `group_rank` is sent; sending the same position back changes nothing. `position_id` `""` removes it; an unknown id is 400. Filter `?position_id=`; `?q=` also searches the position name. The positions are `/api/v1/positions` (see [positions](positions.md)).
 - **Who am I**: `GET /auth/profile` returns the signed-in user with group, level, unit and picture (no grant needed).
 - **History of moves**: when `unit_id` or `group_id` of a user changes, the API records the old and the new unit and group
   (names and codes as they were, so renames do not rewrite history). each row has `user_transfer_id` and `user_transfer_unique`. `GET /users/:id/transfers` lists them, newest

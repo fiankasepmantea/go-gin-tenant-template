@@ -21,6 +21,9 @@ type createInput struct {
 	GroupID   *string `json:"group_id" binding:"omitempty,uuid"`
 	GroupRank *int    `json:"group_rank" binding:"omitempty,min=0,max=1000"` // default 0
 	UnitID    *string `json:"unit_id" binding:"omitempty,uuid"`
+	// PositionID is the job of the user (see the position module). Without group_rank, the level of the user is the
+	// level of the position.
+	PositionID *string `json:"position_id" binding:"omitempty,uuid"`
 	// ExtraGroupIDs: more groups for a person with two roles (their permissions add up). At most 20.
 	ExtraGroupIDs []string `json:"extra_group_ids" binding:"omitempty,max=20,dive,uuid"`
 	IsActive      *bool    `json:"is_active"` // default true
@@ -32,6 +35,8 @@ type updateInput struct { // pointers: nil means "not sent"
 	GroupID   *string `json:"group_id" binding:"omitempty,uuid|eq="` // "" removes the user from the group
 	GroupRank *int    `json:"group_rank" binding:"omitempty,min=0,max=1000"`
 	UnitID    *string `json:"unit_id" binding:"omitempty,uuid|eq="` // "" removes the user from the unit
+	// PositionID "" removes the position. A new position sets the level too, unless group_rank is sent.
+	PositionID *string `json:"position_id" binding:"omitempty,uuid|eq="`
 	// ExtraGroupIDs replaces the extra groups; absent leaves them as they are, [] removes them all.
 	ExtraGroupIDs []string `json:"extra_group_ids" binding:"omitempty,max=20,dive,uuid"`
 	IsActive      *bool    `json:"is_active"`
@@ -57,7 +62,7 @@ func NewHandler(svc *Service, imp *Importer, mw ...gin.HandlerFunc) *Handler {
 }
 
 var userPolicy = request.ListPolicy{
-	Filterable: []string{"is_active", "group_id", "unit_id"},
+	Filterable: []string{"is_active", "group_id", "unit_id", "position_id"},
 	Contains:   []string{"username", "email", "name"},
 	Sortable:   []string{"username", "email", "name", "created_at"},
 	Search:     true, // ?q=: name, username, email, and the name of the unit or group
@@ -102,7 +107,7 @@ func (h *Handler) Document(d *openapi.Doc) {
 	d.Add(openapi.Op{Method: "GET", Path: h.base, Summary: "List users of the tenant", Tag: tag, Result: u, Kind: openapi.List, Query: q})
 	d.Add(openapi.Op{Method: "GET", Path: h.base + "/:id", Summary: "Get a user", Tag: tag, Result: u})
 	d.Add(openapi.Op{Method: "POST", Path: h.base, Summary: "Create a user in the tenant", Tag: tag, Body: createInput{}, Result: u, Status: 201})
-	d.Add(openapi.Op{Method: "PATCH", Path: h.base + "/:id", Summary: "Change a user (send only what changes; group_id \"\" removes the group; group_rank is 0-1000; unit_id \"\" removes the unit; extra_group_ids replaces the extra groups of a person with two roles). Deactivating ends the sessions", Tag: tag, Body: updateInput{}, Result: u})
+	d.Add(openapi.Op{Method: "PATCH", Path: h.base + "/:id", Summary: "Change a user (send only what changes; group_id \"\" removes the group; group_rank is 0-1000; unit_id \"\" removes the unit; position_id \"\" removes the position and a new position sets group_rank unless it is sent; extra_group_ids replaces the extra groups of a person with two roles). Deactivating ends the sessions", Tag: tag, Body: updateInput{}, Result: u})
 	d.Add(openapi.Op{Method: "DELETE", Path: h.base + "/:id", Summary: "Delete a user and end the sessions", Tag: tag, Kind: openapi.Message})
 	d.Add(openapi.Op{Method: "GET", Path: h.base + "/import/template", Summary: "Download the .xlsx template for importing users", Tag: tag, Binary: true})
 	d.Add(openapi.Op{Method: "POST", Path: h.base + "/import", Tag: tag, Result: ImportResult{}, Status: 200,
@@ -150,7 +155,7 @@ func (h *Handler) create(c *gin.Context) {
 		h.fail(c, err)
 		return
 	}
-	if u.GroupID != nil || u.UnitID != nil || len(in.ExtraGroupIDs) > 0 { // the response carries group_name and unit_name, like the list
+	if u.GroupID != nil || u.UnitID != nil || u.PositionID != nil || len(in.ExtraGroupIDs) > 0 { // the response carries group_name and unit_name, like the list
 		if full, err := h.svc.GetByID(ctx, u.ID); err == nil {
 			u = full
 		}
