@@ -56,9 +56,9 @@ func (h *Handler) Document(d *openapi.Doc) {
 	}
 	const tag = "tenant"
 	var in Info
-	d.Add(openapi.Op{Method: "GET", Path: h.base + "/public/tenants/:code/branding", Tag: tag, Result: in,
+	d.Add(openapi.Op{Method: "GET", Path: h.base + "/public/tenants/:code/branding", Tag: tag, Public: true, Result: in,
 		Summary: "Name and logo address of a tenant, for the login page (no sign-in; 404 for an unknown or suspended tenant)"})
-	d.Add(openapi.Op{Method: "GET", Path: h.base + "/public/tenants/:code/logo", Tag: tag, Binary: true,
+	d.Add(openapi.Op{Method: "GET", Path: h.base + "/public/tenants/:code/logo", Tag: tag, Public: true, Binary: true,
 		Summary: "The logo of a tenant (no sign-in; 404 when there is none)"})
 	d.Add(openapi.Op{Method: "GET", Path: h.base + "/tenant", Tag: tag, Result: in, Summary: "The own tenant: code, name and logo address"})
 	d.Add(openapi.Op{Method: "PUT", Path: h.base + "/tenant/logo", Tag: tag, Result: in,
