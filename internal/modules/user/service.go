@@ -174,14 +174,14 @@ func (v Viewer) restrict(in []core.Filter) []core.Filter {
 }
 
 // restrictByUnit is the unit version of restrict: a condition that keeps the viewer, the users of the own unit
-// with a rank up to the viewer's, and every user of a unit below. Client filters on the columns it decides are
-// dropped. A viewer without a unit sees only themselves.
+// with a rank up to the viewer's, and every user of a unit below. The condition is added with AND, so the filters
+// of the client (a group, a unit, a rank) only narrow the list further and are kept: a commander can ask for "the
+// users of this group" or "of this unit below me". Only user_id is dropped, as the fallback below decides it.
+// A viewer without a unit sees only themselves.
 func (v Viewer) restrictByUnit(ctx context.Context, p core.ListParams) (core.ListParams, error) {
 	kept := make([]core.Filter, 0, len(p.Filters))
 	for _, f := range p.Filters {
-		switch f.Column {
-		case "group_id", "user_id", "group_rank", "unit_id":
-		default:
+		if f.Column != "user_id" {
 			kept = append(kept, f)
 		}
 	}

@@ -41,6 +41,8 @@ const (
 	routeUserByID = "/api/v1/users/:id"
 	routeGroups   = "/api/v1/groups"
 	routeUnits    = "/api/v1/units"
+	routeUnitByID = "/api/v1/units/:id"
+	routeImport   = "/api/v1/users/import"
 
 	routeTransfers = "/api/v1/users/:id/transfers"
 	routeAvatar    = "/api/v1/users/:id/avatar"
@@ -88,8 +90,13 @@ func demoPlan(code string) []demoTenant {
 				{Name: "admin", Description: "Full access, including the units", Visibility: group.VisibilityTenant, All: true},
 				{Name: "komando", Description: "Sees the own unit and every unit below, never above or beside", Visibility: group.VisibilityUnit, DefaultRank: 5,
 					Endpoints: []string{"GET " + routeUsers, "GET " + routeUserByID, "POST " + routeUsers, "PATCH " + routeUserByID,
-						// read only: the pickers of the user form list the groups and the units
-						"GET " + routeGroups, "GET " + routeUnits,
+						// deleting stays inside what the commander sees and manages (the own group, the own unit and below)
+						"DELETE " + routeUserByID,
+						// the groups are read only (the pickers of the user form list them)
+						"GET " + routeGroups,
+						// the commanders build their own tree of units and bulk-import their people
+						"GET " + routeUnits, "GET " + routeUnitByID, "POST " + routeUnits, "PATCH " + routeUnitByID, "DELETE " + routeUnitByID,
+						"POST " + routeImport,
 						// the history of moves and the picture of the users they manage
 						"GET " + routeTransfers, "PUT " + routeAvatar, "DELETE " + routeAvatar}},
 			},

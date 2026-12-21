@@ -481,7 +481,7 @@ func TestService_Units(t *testing.T) {
 		})
 	}
 
-	t.Run("list: a condition limits the unit and a client cannot widen it", func(t *testing.T) {
+	t.Run("list: a condition limits the unit; the filters of the client only narrow it and are kept", func(t *testing.T) {
 		tctx := tenant.WithID(ctx, "t1")
 		s, st := setup(jabar)
 		_, err := s.ListVisible(tctx, "jabar", core.ListParams{Filters: []core.Filter{
@@ -492,8 +492,15 @@ func TestService_Units(t *testing.T) {
 		if len(st.listed.Conditions) != 1 {
 			t.Fatalf("conditions = %+v, want one", st.listed.Conditions)
 		}
-		if len(st.listed.Filters) != 1 || st.listed.Filters[0].Column != "name" {
-			t.Errorf("filters = %+v, want only the name filter", st.listed.Filters)
+		// the condition is joined with AND, so a group or a unit asked for by the client cannot widen the list
+		want := []core.Filter{{Column: "unit_id", Value: "u1"}, {Column: "group_id", Value: "x"}, {Column: "name", Value: "a"}}
+		if len(st.listed.Filters) != len(want) {
+			t.Fatalf("filters = %+v, want %+v", st.listed.Filters, want)
+		}
+		for i, f := range want {
+			if st.listed.Filters[i] != f {
+				t.Errorf("filter %d = %+v, want %+v", i, st.listed.Filters[i], f)
+			}
 		}
 		args := st.listed.Conditions[0].Args
 		if args[len(args)-2] != "123%" || args[len(args)-1] != "123" {

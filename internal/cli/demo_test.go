@@ -116,3 +116,30 @@ func TestDemoPlan_UnitTree(t *testing.T) {
 		}
 	}
 }
+
+// The commanders of the organisation demo manage their people and their units from the console: every button of
+// those screens needs a grant, otherwise it answers "no permission" (a bug that was found by clicking).
+func TestDemoPlan_CommanderCanUseTheScreens(t *testing.T) {
+	var komando demoGroup
+	for _, g := range demoPlan("demo")[2].Groups {
+		if g.Name == "komando" {
+			komando = g
+		}
+	}
+	have := map[string]bool{}
+	for _, e := range komando.Endpoints {
+		have[e] = true
+	}
+	for _, want := range []string{
+		"GET /api/v1/users", "POST /api/v1/users", "PATCH /api/v1/users/:id", "DELETE /api/v1/users/:id", "POST /api/v1/users/import",
+		"GET /api/v1/units", "POST /api/v1/units", "PATCH /api/v1/units/:id", "DELETE /api/v1/units/:id",
+		"GET /api/v1/groups",
+	} {
+		if !have[want] {
+			t.Errorf("komando has no grant for %q", want)
+		}
+	}
+	if have["POST /api/v1/groups"] {
+		t.Error("komando must not create groups (the permissions are the job of the administrator)")
+	}
+}
