@@ -28,10 +28,18 @@ type fakeStore struct {
 	extraOn bool              // SetExtraGroups was called
 
 	defaults  map[string]int // group id -> default rank, for DefaultRankOf
+	positions map[string]int // position id -> level, for PositionLevelOf
 	moves     []*Transfer    // what RecordTransfer was given
 	recordErr error          // what RecordTransfer returns
 }
 
+func (f *fakeStore) PositionLevelOf(_ context.Context, id string) (int, error) {
+	level, ok := f.positions[id]
+	if !ok {
+		return 0, core.ErrInvalidInput
+	}
+	return level, f.err
+}
 func (f *fakeStore) DefaultRankOf(_ context.Context, id string) (int, error) {
 	return f.defaults[id], f.err
 }
@@ -481,7 +489,7 @@ func TestService_Units(t *testing.T) {
 		})
 	}
 
-	t.Run("list: a condition limits the unit and a client cannot widen it", func(t *testing.T) {
+	t.Run("list: a condition limits the unit; the filters of the client only narrow it and are kept", func(t *testing.T) {
 		tctx := tenant.WithID(ctx, "t1")
 		s, st := setup(jabar)
 		_, err := s.ListVisible(tctx, "jabar", core.ListParams{Filters: []core.Filter{
@@ -492,8 +500,15 @@ func TestService_Units(t *testing.T) {
 		if len(st.listed.Conditions) != 1 {
 			t.Fatalf("conditions = %+v, want one", st.listed.Conditions)
 		}
-		if len(st.listed.Filters) != 1 || st.listed.Filters[0].Column != "name" {
-			t.Errorf("filters = %+v, want only the name filter", st.listed.Filters)
+		// the condition is joined with AND, so a group or a unit asked for by the client cannot widen the list
+		want := []core.Filter{{Column: "unit_id", Value: "u1"}, {Column: "group_id", Value: "x"}, {Column: "name", Value: "a"}}
+		if len(st.listed.Filters) != len(want) {
+			t.Fatalf("filters = %+v, want %+v", st.listed.Filters, want)
+		}
+		for i, f := range want {
+			if st.listed.Filters[i] != f {
+				t.Errorf("filter %d = %+v, want %+v", i, st.listed.Filters[i], f)
+			}
 		}
 		args := st.listed.Conditions[0].Args
 		if args[len(args)-2] != "123%" || args[len(args)-1] != "123" {
@@ -763,6 +778,74 @@ func TestService_DefaultRank(t *testing.T) {
 		}
 		if _, err := s.CreateAs(ctx, "me", in(&thirty)); !errors.Is(err, ErrAboveRank) {
 			t.Errorf("sent: err = %v, want ErrAboveRank", err)
+		}
+	})
+}
+
+func TestService_PositionLevel(t *testing.T) {
+	ctx := context.Background()
+	g, boss, staff := strp("g1"), strp("p-boss"), strp("p-staff")
+	positions := map[string]int{"p-boss": 50, "p-staff": 10}
+	create := func(pos *string, rank *int) CreateInput {
+		return CreateInput{Username: "ani", Password: "a-long-enough-password", GroupID: g, GroupRank: rank, PositionID: pos}
+	}
+	nine := 9
+
+	t.Run("the level of a new user is the level of the position, before the default of the group", func(t *testing.T) {
+		s, st, _ := newSvc()
+		st.positions, st.defaults = positions, map[string]int{"g1": 30}
+		if _, err := s.CreateAs(ctx, "admin", create(boss, nil)); err != nil || st.created.GroupRank != 50 || *st.created.PositionID != "p-boss" {
+			t.Errorf("err = %v, created = %+v, want level 50 and the position", err, st.created)
+		}
+	})
+	t.Run("a level that is sent wins over the position", func(t *testing.T) {
+		s, st, _ := newSvc()
+		st.positions = positions
+		if _, err := s.CreateAs(ctx, "admin", create(boss, &nine)); err != nil || st.created.GroupRank != 9 {
+			t.Errorf("err = %v, created = %+v, want level 9", err, st.created)
+		}
+	})
+	t.Run("an unknown position is invalid input", func(t *testing.T) {
+		s, st, _ := newSvc()
+		st.positions = positions
+		if _, err := s.CreateAs(ctx, "admin", create(strp("nope"), nil)); !errors.Is(err, core.ErrInvalidInput) || st.created != nil {
+			t.Errorf("err = %v, created = %v, want ErrInvalidInput and nothing created", err, st.created)
+		}
+	})
+	t.Run("a creator who cannot give that much gets their own level", func(t *testing.T) {
+		s, st, _ := newSvc()
+		st.positions = positions
+		st.viewer = Viewer{UserID: "me", GroupID: g, Rank: 20, Limited: true}
+		if _, err := s.CreateAs(ctx, "me", create(boss, nil)); err != nil || st.created.GroupRank != 20 {
+			t.Errorf("err = %v, created = %+v, want level 20", err, st.created)
+		}
+	})
+	t.Run("another position on update sets the level; the same position leaves it; a level that is sent wins", func(t *testing.T) {
+		s, st, _ := newSvc()
+		st.positions = positions
+		st.users = map[string]*User{"u1": {ID: "u1", PositionID: staff, GroupRank: 3, IsActive: true}}
+		if _, err := s.Update(ctx, "admin", "u1", Changes{PositionID: boss}); err != nil || st.changed["group_rank"] != 50 || st.changed["position_id"] != "p-boss" {
+			t.Errorf("other: err = %v, changed = %v, want group_rank 50", err, st.changed)
+		}
+		if _, err := s.Update(ctx, "admin", "u1", Changes{PositionID: staff, Name: strp("Ani")}); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := st.changed["group_rank"]; ok {
+			t.Errorf("same position: changed = %v, the level set by hand must stay", st.changed)
+		}
+		if _, err := s.Update(ctx, "admin", "u1", Changes{PositionID: boss, GroupRank: &nine}); err != nil || st.changed["group_rank"] != 9 {
+			t.Errorf("sent: err = %v, changed = %v, want group_rank 9", err, st.changed)
+		}
+	})
+	t.Run("an empty position id removes the position", func(t *testing.T) {
+		s, st, _ := newSvc()
+		st.positions = positions
+		st.users = map[string]*User{"u1": {ID: "u1", PositionID: staff, IsActive: true}}
+		if _, err := s.Update(ctx, "admin", "u1", Changes{PositionID: strp("")}); err != nil {
+			t.Fatal(err)
+		}
+		if v, ok := st.changed["position_id"]; !ok || v != nil {
+			t.Errorf("changed = %v, want position_id nil", st.changed)
 		}
 	})
 }

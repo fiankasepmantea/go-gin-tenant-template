@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 
 	"github.com/spf13/cobra"
 
@@ -28,19 +29,30 @@ type demoUser struct {
 
 type demoUnit struct{ Code, Name string }
 
+// demoPosition is a job of the tenant with its level; Holders are the usernames that hold it.
+type demoPosition struct {
+	Name    string
+	Level   int
+	Holders []string
+}
+
 type demoTenant struct {
 	Code, Name string
 	Groups     []demoGroup
 	Users      []demoUser
 	Units      []demoUnit
+	Positions  []demoPosition
 }
 
 // The routes of the users module that the limited demo groups may call.
 const (
-	routeUsers    = "/api/v1/users"
-	routeUserByID = "/api/v1/users/:id"
-	routeGroups   = "/api/v1/groups"
-	routeUnits    = "/api/v1/units"
+	routeUsers     = "/api/v1/users"
+	routeUserByID  = "/api/v1/users/:id"
+	routeGroups    = "/api/v1/groups"
+	routeUnits     = "/api/v1/units"
+	routeUnitByID  = "/api/v1/units/:id"
+	routePositions = "/api/v1/positions"
+	routeImport    = "/api/v1/users/import"
 
 	routeTransfers = "/api/v1/users/:id/transfers"
 	routeAvatar    = "/api/v1/users/:id/avatar"
@@ -68,10 +80,14 @@ func demoPlan(code string) []demoTenant {
 				{"supervisor", "Demo Supervisor", "supervisor", 0, ""},
 				{"kasir", "Demo Kasir", "kasir", 0, ""},
 				{"kasir2", "Demo Kasir Two", "kasir", 0, ""},
-				{"budi", "Budi (manager)", "finansial", 10, ""},
-				{"dedi", "Dedi (staff)", "finansial", 1, ""},
-				{"agus", "Agus (staff)", "finansial", 1, ""},
-				{"deni", "Deni (staff)", "finansial", 1, ""},
+				{"budi", "Budi (manager)", "finansial", 50, ""},
+				{"dedi", "Dedi (staff)", "finansial", 10, ""},
+				{"agus", "Agus (staff)", "finansial", 10, ""},
+				{"deni", "Deni (staff)", "finansial", 10, ""},
+			},
+			Positions: []demoPosition{
+				{"Manajer", 50, []string{"budi"}},
+				{"Staf", 10, []string{"dedi", "agus", "deni"}},
 			},
 		},
 		{
@@ -86,10 +102,15 @@ func demoPlan(code string) []demoTenant {
 			Code: code + "-mabes", Name: "Demo Organisation",
 			Groups: []demoGroup{
 				{Name: "admin", Description: "Full access, including the units", Visibility: group.VisibilityTenant, All: true},
-				{Name: "komando", Description: "Sees the own unit and every unit below, never above or beside", Visibility: group.VisibilityUnit, DefaultRank: 5,
+				{Name: "komando", Description: "Sees the own unit and every unit below, never above or beside", Visibility: group.VisibilityUnit, DefaultRank: 50,
 					Endpoints: []string{"GET " + routeUsers, "GET " + routeUserByID, "POST " + routeUsers, "PATCH " + routeUserByID,
-						// read only: the pickers of the user form list the groups and the units
-						"GET " + routeGroups, "GET " + routeUnits,
+						// deleting stays inside what the commander sees and manages (the own group, the own unit and below)
+						"DELETE " + routeUserByID,
+						// the groups are read only (the pickers of the user form list them)
+						"GET " + routeGroups, "GET " + routePositions,
+						// the commanders build their own tree of units and bulk-import their people
+						"GET " + routeUnits, "GET " + routeUnitByID, "POST " + routeUnits, "PATCH " + routeUnitByID, "DELETE " + routeUnitByID,
+						"POST " + routeImport,
 						// the history of moves and the picture of the users they manage
 						"GET " + routeTransfers, "PUT " + routeAvatar, "DELETE " + routeAvatar}},
 			},
@@ -104,14 +125,18 @@ func demoPlan(code string) []demoTenant {
 			},
 			Users: []demoUser{
 				{"orgadmin", "Org Admin", "admin", 0, ""},
-				{"mabes", "Kapolri (Mabes)", "komando", 5, "1"},
-				{"poldajabar", "Kapolda Jabar", "komando", 5, "123"},
-				{"poldajateng", "Kapolda Jateng", "komando", 5, "124"},
-				{"polresbandung", "Kapolres Bandung", "komando", 5, "12345"},
-				{"polrestabes", "Kapolrestabes Semarang", "komando", 5, "12456"},
-				{"polsekcibiru", "Kapolsek Cibiru", "komando", 5, "1234567"},
-				{"anggotacibiru", "Anggota Polsek Cibiru", "komando", 1, "1234567"},
-				{"polsekbanyumanik", "Kapolsek Banyumanik", "komando", 5, "1245678"},
+				{"mabes", "Kapolri (Mabes)", "komando", 50, "1"},
+				{"poldajabar", "Kapolda Jabar", "komando", 50, "123"},
+				{"poldajateng", "Kapolda Jateng", "komando", 50, "124"},
+				{"polresbandung", "Kapolres Bandung", "komando", 50, "12345"},
+				{"polrestabes", "Kapolrestabes Semarang", "komando", 50, "12456"},
+				{"polsekcibiru", "Kapolsek Cibiru", "komando", 50, "1234567"},
+				{"anggotacibiru", "Anggota Polsek Cibiru", "komando", 10, "1234567"},
+				{"polsekbanyumanik", "Kapolsek Banyumanik", "komando", 50, "1245678"},
+			},
+			Positions: []demoPosition{
+				{"Komandan", 50, []string{"mabes", "poldajabar", "poldajateng", "polresbandung", "polrestabes", "polsekcibiru", "polsekbanyumanik"}},
+				{"Anggota", 10, []string{"anggotacibiru"}},
 			},
 		},
 	}
@@ -128,6 +153,11 @@ func (p *Provisioner) SeedDemo(ctx context.Context, code, plainPassword string, 
 		for _, un := range t.Units {
 			if _, err := p.CreateUnit(ctx, t.Code, un.Code, un.Name); err != nil && !errors.Is(err, ErrAlreadyExists) {
 				return fmt.Errorf("unit %s/%s: %w", t.Code, un.Code, err)
+			}
+		}
+		for _, ps := range t.Positions {
+			if _, err := p.CreatePosition(ctx, t.Code, ps.Name, ps.Level); err != nil && !errors.Is(err, ErrAlreadyExists) {
+				return fmt.Errorf("position %s/%s: %w", t.Code, ps.Name, err)
 			}
 		}
 		for _, g := range t.Groups {
@@ -159,6 +189,13 @@ func (p *Provisioner) SeedDemo(ctx context.Context, code, plainPassword string, 
 			if u.UnitCode != "" {
 				if err := p.SetUserUnit(ctx, t.Code, u.Username, u.UnitCode); err != nil {
 					return fmt.Errorf("user %s/%s: %w", t.Code, u.Username, err)
+				}
+			}
+			for _, ps := range t.Positions {
+				if slices.Contains(ps.Holders, u.Username) {
+					if err := p.SetUserPosition(ctx, t.Code, u.Username, ps.Name); err != nil {
+						return fmt.Errorf("user %s/%s: %w", t.Code, u.Username, err)
+					}
 				}
 			}
 			_, _ = fmt.Fprintf(out, "  tenant=%-12s username=%-16s group=%-11s rank=%d unit=%s\n", t.Code, u.Username, u.Group, u.Rank, u.UnitCode)

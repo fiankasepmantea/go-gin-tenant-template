@@ -27,6 +27,11 @@ type User struct {
 	// UnitCode and UnitName are filled by the repository when users are read. They are not columns.
 	UnitCode *string `gorm:"-" json:"unit_code"`
 	UnitName *string `gorm:"-" json:"unit_name"`
+	// PositionID is the job of the user (see the position module); nil means none. The level (GroupRank) comes from it
+	// unless it was set by hand.
+	PositionID *string `gorm:"column:position_id" json:"position_id"`
+	// PositionName is filled by the repository when users are read. It is not a column.
+	PositionName *string `gorm:"-" json:"position_name"`
 	// AvatarFileID is the picture of the user: a file of the tenant (see the file module); nil means none. It is
 	// set with PUT /users/:id/avatar, not with the update.
 	AvatarFileID *string `gorm:"column:avatar_file_id" json:"avatar_file_id"`

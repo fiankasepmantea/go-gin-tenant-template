@@ -15,6 +15,7 @@ import (
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/core"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/endpoint"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/group"
+	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/position"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/rbac"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/tenant"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/unit"
@@ -38,6 +39,7 @@ type Provisioner struct {
 	users   *user.Repository
 	groups  *group.Repository
 	units   *unit.Repository
+	pos     *position.Repository
 	eps     *endpoint.Repository
 	rbac    *rbac.Repository
 	router  *database.Router // nil: every tenant is in db
@@ -49,7 +51,7 @@ func NewProvisioner(db *gorm.DB, hasher *password.Hasher) *Provisioner {
 	return &Provisioner{
 		db: db, hasher: hasher,
 		tenants: tenant.NewRepository(db), users: user.NewRepository(db),
-		groups: group.NewRepository(db), units: unit.NewRepository(db), eps: endpoint.NewRepository(db), rbac: rbac.NewRepository(db),
+		groups: group.NewRepository(db), units: unit.NewRepository(db), pos: position.NewRepository(db), eps: endpoint.NewRepository(db), rbac: rbac.NewRepository(db),
 	}
 }
 
@@ -619,4 +621,53 @@ func (p *Provisioner) SyncEndpoints(ctx context.Context, routes []endpoint.Route
 		return res, fmt.Errorf("the shared database is up to date, but not every dedicated database: %w", err)
 	}
 	return res, nil
+}
+
+// CreatePosition adds a position with its level (0-1000, higher is more senior) to the tenant.
+func (p *Provisioner) CreatePosition(ctx context.Context, tenantCode, name string, level int) (*position.Position, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 100 {
+		return nil, errors.New("position name must be 1-100 characters")
+	}
+	ctx, err := p.tenantByCode(ctx, tenantCode)
+	if err != nil {
+		return nil, err
+	}
+	pos := &position.Position{Name: name, Level: level}
+	err = p.tx(ctx, auth.LevelTenant, func(ctx context.Context) error {
+		return position.NewService(p.pos).Create(ctx, pos)
+	})
+	if err != nil {
+		return nil, conflictOr(err, "position "+name+" in this tenant")
+	}
+	return pos, nil
+}
+
+// SetUserPosition gives a user of the tenant the position with the given name, and the level of the position.
+func (p *Provisioner) SetUserPosition(ctx context.Context, tenantCode, username, positionName string) error {
+	ctx, err := p.tenantByCode(ctx, tenantCode)
+	if err != nil {
+		return err
+	}
+	return p.tx(ctx, auth.LevelTenant, func(ctx context.Context) error {
+		conn, err := p.pos.Conn(ctx)
+		if err != nil {
+			return err
+		}
+		var pos position.Position
+		if err := conn.Where("lower(name) = lower(?)", strings.TrimSpace(positionName)).Take(&pos).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return fmt.Errorf("position %q does not exist in this tenant", positionName)
+			}
+			return err
+		}
+		u, err := p.users.FindByUsername(ctx, username)
+		if errors.Is(err, core.ErrNotFound) {
+			return fmt.Errorf("user %q does not exist in this tenant", username)
+		}
+		if err != nil {
+			return err
+		}
+		return p.users.Update(ctx, u.ID, map[string]any{"position_id": pos.ID, "group_rank": pos.Level})
+	})
 }

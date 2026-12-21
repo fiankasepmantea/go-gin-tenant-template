@@ -25,6 +25,7 @@ Table rules (see `docs/multi-tenancy.md`): `{table}_id uuid` (UUID v7), `{table}
 | 7 | `app_versions` | global, no RLS |
 | 8 | `endpoints.scope` | `tenant` or `platform`: which token level may use the endpoint |
 | 9 | `password_resets` | password reset requests (token hash, expiry, single use), RLS |
+| 21 | `positions`, `users.position_id` | the master list of jobs of a tenant, each with a level 0-1000; a user holds one position and takes its level; see `docs/positions.md` |
 | 20 | `tenants.logo_file_id` | the logo of a tenant (a file of the tenant), shown on the login page and in the apps; see `docs/branding.md` |
 | 19 | `user_groups`, `user_transfers` | both follow the convention of the other tables: `<table>_id`, `<table>_unique`, `created_at`, `updated_at`, `deleted_at` (`transfer_id` is now `user_transfer_id`; an extra group that is taken away is marked deleted) |
 | 18 | `groups.default_rank`, `users.avatar_file_id`, `user_transfers` | the rank a new user of a group starts with; the picture of a user (a file of the tenant); the history of the moves of a user between units and groups |

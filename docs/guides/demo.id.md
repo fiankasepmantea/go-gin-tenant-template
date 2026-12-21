@@ -34,8 +34,8 @@ Semua pengguna memakai password yang Anda ketik.
 | `demo` | `admin` | admin | semua pengguna `demo` | semuanya |
 | `demo` | `supervisor` | supervisor | hanya grup supervisor | lihat, baca, tambah, ubah pengguna |
 | `demo` | `kasir`, `kasir2` | kasir | hanya grup kasir | lihat dan baca pengguna |
-| `demo` | `budi` (level 10) | finansial | seluruh grup finansial | lihat, baca, ubah pengguna |
-| `demo` | `dedi`, `agus`, `deni` (level 1) | finansial | satu sama lain, tidak `budi` | lihat, baca, ubah pengguna |
+| `demo` | `budi` (position Manajer, level 50) | finansial | seluruh grup finansial | lihat, baca, ubah pengguna |
+| `demo` | `dedi`, `agus`, `deni` (position Staf, level 10) | finansial | satu sama lain, tidak `budi` | lihat, baca, ubah pengguna |
 | `demo-b` | `outsider` | kasir | hanya `outsider` | lihat dan baca pengguna |
 
 `demo-b` sengaja punya grup bernama sama (`kasir`): ini menunjukkan bahwa nama grup tidak pernah melintasi tenant.
@@ -51,7 +51,7 @@ Semua pengguna memakai password yang Anda ketik.
 4. **Tunjukkan hierarkinya.** Login sebagai `budi` (atasan grup finansial): daftar menampilkan `budi`, `dedi`, `agus`, dan
    `deni`. Login sebagai `dedi`: hanya `dedi`, `agus`, dan `deni`. `budi` tidak ada di daftar, memintanya lewat id
    menghasilkan 404, dan `dedi` tidak bisa memberi level di atas levelnya sendiri. Level adalah angka per pengguna
-   (0-1000), diatur di form pengguna atau dengan `tenantctl user set-rank --tenant demo --username dedi --rank 1`.
+   (0-1000), diatur di form pengguna atau dengan `tenantctl user set-rank --tenant demo --username dedi --rank 10`.
 5. **Ubah aturan secara langsung.** Sebagai `admin`, buka grup `kasir` lalu ubah "Pengguna yang dapat dilihat grup
    ini" menjadi "Semua pengguna tenant". Login sebagai `kasir` lagi: sekarang semua pengguna `demo` tampil (tidak
    pernah `demo-b`). Kembalikan ke "Hanya pengguna di grup yang sama". Dari terminal:
@@ -80,7 +80,7 @@ curl -s http://localhost:8080/api/v1/users -H "Authorization: Bearer <access_tok
 
 ## 4b. Satu organisasi dengan pohon satuan
 
-Tenant demo ketiga (`<kode>-mabes`, misalnya `demo-mabes`) adalah satu organisasi: Mabes (`1`), Polda Jabar (`123`), Polda Jateng (`124`), Polres Bandung (`12345`), Polrestabes Semarang (`12456`), Polsek Cibiru (`1234567`), dan Polsek Banyumanik (`1245678`). Masuk sebagai `mabes` untuk melihat semuanya, sebagai `poldajabar` untuk hanya melihat Jabar, Bandung, dan Cibiru (bukan Mabes, bukan Jateng), dan sebagai `polsekcibiru` untuk hanya melihat Cibiru. `anggotacibiru` (level 1) tidak melihat Kapolsek (level 5) di satuan yang sama. Kode satuan membentuk pohon; grup `komando` memakai `user_visibility` `unit`. Pengguna `orgadmin` mengelola satuan. Grup `komando` juga boleh membaca daftar grup dan satuan (tidak lebih dari itu), sehingga pilihan grup dan satuan di formulir pengguna berfungsi untuk seorang komandan.
+Tenant demo ketiga (`<kode>-mabes`, misalnya `demo-mabes`) adalah satu organisasi: Mabes (`1`), Polda Jabar (`123`), Polda Jateng (`124`), Polres Bandung (`12345`), Polrestabes Semarang (`12456`), Polsek Cibiru (`1234567`), dan Polsek Banyumanik (`1245678`). Masuk sebagai `mabes` untuk melihat semuanya, sebagai `poldajabar` untuk hanya melihat Jabar, Bandung, dan Cibiru (bukan Mabes, bukan Jateng), dan sebagai `polsekcibiru` untuk hanya melihat Cibiru. `anggotacibiru` (position Anggota, level 10) tidak melihat Kapolsek (position Komandan, level 50) di satuan yang sama. Kode satuan membentuk pohon; grup `komando` memakai `user_visibility` `unit`. Pengguna `orgadmin` mengelola satuan. Grup `komando` boleh membaca grup (tidak boleh mengubahnya) dan boleh menambah, mengubah, dan menghapus satuan serta pengguna, juga impor pengguna, sehingga komandan bisa memakai semua tombol di layar Pengguna dan Satuan; level pengguna mengikuti level positionnya (demo membuat Komandan 50 dan Anggota 10; Manajer 50 dan Staf 10 di tenant pertama) kecuali diisi manual (0 sampai 1000, makin tinggi makin senior; level yang sama berarti setara). Setelah demo diubah, jalankan lagi `endpoint sync` dan `demo seed` agar izin baru masuk.
 
 ## 5. Reset
 

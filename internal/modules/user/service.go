@@ -174,14 +174,14 @@ func (v Viewer) restrict(in []core.Filter) []core.Filter {
 }
 
 // restrictByUnit is the unit version of restrict: a condition that keeps the viewer, the users of the own unit
-// with a rank up to the viewer's, and every user of a unit below. Client filters on the columns it decides are
-// dropped. A viewer without a unit sees only themselves.
+// with a rank up to the viewer's, and every user of a unit below. The condition is added with AND, so the filters
+// of the client (a group, a unit, a rank) only narrow the list further and are kept: a commander can ask for "the
+// users of this group" or "of this unit below me". Only user_id is dropped, as the fallback below decides it.
+// A viewer without a unit sees only themselves.
 func (v Viewer) restrictByUnit(ctx context.Context, p core.ListParams) (core.ListParams, error) {
 	kept := make([]core.Filter, 0, len(p.Filters))
 	for _, f := range p.Filters {
-		switch f.Column {
-		case "group_id", "user_id", "group_rank", "unit_id":
-		default:
+		if f.Column != "user_id" {
 			kept = append(kept, f)
 		}
 	}
@@ -215,6 +215,8 @@ type Store interface {
 	SetExtraGroups(ctx context.Context, userID string, groupIDs []string) error
 	// UnitCodeOf is the code of a unit of the tenant, or core.ErrNotFound.
 	UnitCodeOf(ctx context.Context, unitID string) (string, error)
+	// PositionLevelOf is the level of a position of the tenant (core.ErrInvalidInput when it does not exist).
+	PositionLevelOf(ctx context.Context, positionID string) (int, error)
 	// DefaultRankOf is the rank a new user of the group starts with (0 for an unknown group).
 	DefaultRankOf(ctx context.Context, groupID string) (int, error)
 	// RecordTransfer stores one move of a user; ListTransfers lists them, newest first.
@@ -241,6 +243,8 @@ type CreateInput struct {
 	GroupID   *string // nil: no group
 	GroupRank *int    // nil: 0
 	UnitID    *string // nil: no unit (a user of a unit-limited group gets the unit of the creator)
+	// PositionID is the job of the user; without GroupRank the level is the level of the position.
+	PositionID *string
 	// ExtraGroupIDs are more groups for a person with two roles; the permissions of all groups add up.
 	ExtraGroupIDs []string
 	IsActive      *bool // nil: active
@@ -254,6 +258,8 @@ type Changes struct {
 	GroupID   *string
 	GroupRank *int
 	UnitID    *string
+	// PositionID "" removes the position; a position other than the current one also sets the level, unless GroupRank is given.
+	PositionID *string
 	// ExtraGroupIDs nil leaves the extra groups as they are; an empty list removes them all.
 	ExtraGroupIDs []string
 	IsActive      *bool
@@ -306,8 +312,9 @@ func (s *Service) ListVisible(ctx context.Context, actorID string, p core.ListPa
 		p.Conditions = append(p.Conditions, core.Condition{
 			SQL: `(users.name ILIKE ? ESCAPE '\' OR users.username ILIKE ? ESCAPE '\' OR users.email ILIKE ? ESCAPE '\'` +
 				` OR users.unit_id IN (SELECT unit_id FROM units WHERE tenant_id = ? AND deleted_at IS NULL AND name ILIKE ? ESCAPE '\')` +
-				` OR users.group_id IN (SELECT group_id FROM groups WHERE tenant_id = ? AND deleted_at IS NULL AND name ILIKE ? ESCAPE '\'))`,
-			Args: []any{like, like, like, tid, like, tid, like},
+				` OR users.group_id IN (SELECT group_id FROM groups WHERE tenant_id = ? AND deleted_at IS NULL AND name ILIKE ? ESCAPE '\')` +
+				` OR users.position_id IN (SELECT position_id FROM positions WHERE tenant_id = ? AND deleted_at IS NULL AND name ILIKE ? ESCAPE '\'))`,
+			Args: []any{like, like, like, tid, like, tid, like, tid, like},
 		})
 	}
 	return s.store.List(ctx, p)
@@ -394,6 +401,14 @@ func (s *Service) CreateAs(ctx context.Context, actorID string, in CreateInput) 
 	// No rank sent: the user starts with the default rank of the group. A creator who cannot give that much gets
 	// the most they can give, so a form that leaves the rank to the group never fails because of it.
 	defaulted := false
+	if in.GroupRank == nil && in.PositionID != nil && *in.PositionID != "" {
+		r, err := s.store.PositionLevelOf(ctx, *in.PositionID)
+		if err != nil {
+			return nil, err
+		}
+		in.GroupRank = &r
+		defaulted = true
+	}
 	if in.GroupRank == nil {
 		gid := in.GroupID
 		if v.Limited {
@@ -480,6 +495,7 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*User, error) {
 		PasswordHash: hash,
 		GroupID:      in.GroupID,
 		UnitID:       in.UnitID,
+		PositionID:   in.PositionID,
 		IsActive:     in.IsActive == nil || *in.IsActive,
 	}
 	if in.GroupRank != nil {
@@ -502,6 +518,9 @@ func (s *Service) Update(ctx context.Context, actorID, id string, ch Changes) (*
 	deactivate := ch.IsActive != nil && !*ch.IsActive
 	if deactivate && actorID == id {
 		return nil, ErrOwnAccount
+	}
+	if err := s.levelFromPosition(ctx, id, &ch); err != nil {
+		return nil, err
 	}
 	v, err := s.store.ViewerOf(ctx, actorID)
 	if err != nil {
@@ -566,6 +585,13 @@ func (s *Service) Update(ctx context.Context, actorID, id string, ch Changes) (*
 	if ch.GroupRank != nil {
 		fields["group_rank"] = *ch.GroupRank
 	}
+	if ch.PositionID != nil {
+		if *ch.PositionID == "" {
+			fields["position_id"] = nil
+		} else {
+			fields["position_id"] = *ch.PositionID
+		}
+	}
 	if ch.UnitID != nil {
 		if *ch.UnitID == "" {
 			fields["unit_id"] = nil
@@ -610,6 +636,28 @@ func (s *Service) Update(ctx context.Context, actorID, id string, ch Changes) (*
 		}
 	}
 	return after, nil
+}
+
+// levelFromPosition gives a user who gets another position the level of that position, unless the request sets the
+// level itself. A form sends the position back unchanged on every save: that is not a change, so a level set by
+// hand stays.
+func (s *Service) levelFromPosition(ctx context.Context, id string, ch *Changes) error {
+	if ch.PositionID == nil || *ch.PositionID == "" || ch.GroupRank != nil {
+		return nil
+	}
+	target, err := s.store.GetByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if target.PositionID != nil && *target.PositionID == *ch.PositionID {
+		return nil
+	}
+	level, err := s.store.PositionLevelOf(ctx, *ch.PositionID)
+	if err != nil {
+		return err
+	}
+	ch.GroupRank = &level
+	return nil
 }
 
 // checkUnitChange applies the rules of a viewer whose group shows units to an update of a visible user: the user

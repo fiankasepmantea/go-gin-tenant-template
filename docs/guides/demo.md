@@ -34,8 +34,8 @@ All users share the password you typed.
 | `demo` | `admin` | admin | every user of `demo` | everything |
 | `demo` | `supervisor` | supervisor | only the supervisor group | list, read, add and edit users |
 | `demo` | `kasir`, `kasir2` | kasir | only the kasir group | list and read users |
-| `demo` | `budi` (rank 10) | finansial | the whole finansial group | list, read and edit users |
-| `demo` | `dedi`, `agus`, `deni` (rank 1) | finansial | each other, not `budi` | list, read and edit users |
+| `demo` | `budi` (position Manajer, level 50) | finansial | the whole finansial group | list, read and edit users |
+| `demo` | `dedi`, `agus`, `deni` (position Staf, level 10) | finansial | each other, not `budi` | list, read and edit users |
 | `demo-b` | `outsider` | kasir | only `outsider` | list and read users |
 
 `demo-b` has a group with the same name (`kasir`) on purpose: it shows that a group name never crosses tenants.
@@ -51,7 +51,7 @@ All users share the password you typed.
 4. **Show the hierarchy.** Login as `budi` (manager of the finansial group): the list shows `budi`, `dedi`, `agus` and
    `deni`. Login as `dedi`: only `dedi`, `agus` and `deni`. `budi` is not in the list, asking for him by id gives 404,
    and `dedi` cannot give anyone a rank above his own. The rank is a number per user (0-1000), set in the user form or with
-   `tenantctl user set-rank --tenant demo --username dedi --rank 1`.
+   `tenantctl user set-rank --tenant demo --username dedi --rank 10`.
 5. **Change a rule live.** As `admin`, open the `kasir` group and set "Users this group can see" to "All users of the
    tenant". Log in as `kasir` again: now every user of `demo` shows (never `demo-b`). Set it back to "Only users of
    the same group". The same from the terminal:
@@ -80,7 +80,7 @@ curl -s http://localhost:8080/api/v1/users -H "Authorization: Bearer <access_tok
 
 ## 4b. One organisation with a tree of units
 
-The third demo tenant (`<code>-mabes`, for example `demo-mabes`) is one organisation: Mabes (`1`), Polda Jabar (`123`), Polda Jateng (`124`), Polres Bandung (`12345`), Polrestabes Semarang (`12456`), Polsek Cibiru (`1234567`) and Polsek Banyumanik (`1245678`). Log in as `mabes` to see everyone, as `poldajabar` to see only Jabar, Bandung and Cibiru (not Mabes, not Jateng), and as `polsekcibiru` to see only Cibiru. `anggotacibiru` (rank 1) does not see the Kapolsek (rank 5) of the same unit. The unit codes build the tree; the group `komando` has `user_visibility` `unit`. The `orgadmin` user manages the units. The group `komando` may also read the list of groups and units (and nothing else of them), so the group and unit pickers of the user form work for a commander.
+The third demo tenant (`<code>-mabes`, for example `demo-mabes`) is one organisation: Mabes (`1`), Polda Jabar (`123`), Polda Jateng (`124`), Polres Bandung (`12345`), Polrestabes Semarang (`12456`), Polsek Cibiru (`1234567`) and Polsek Banyumanik (`1245678`). Log in as `mabes` to see everyone, as `poldajabar` to see only Jabar, Bandung and Cibiru (not Mabes, not Jateng), and as `polsekcibiru` to see only Cibiru. `anggotacibiru` (position Anggota, level 10) does not see the Kapolsek (position Komandan, level 50) of the same unit. The unit codes build the tree; the group `komando` has `user_visibility` `unit`. The `orgadmin` user manages the units. The group `komando` may read the groups (not change them) and may add, edit and delete units and users, and import users, so a commander can use every button of the Users and Units screens; the level of a user is the level of the position (the demo creates Komandan 50 and Anggota 10; Manajer 50 and Staf 10 in the first tenant) unless set by hand (0 to 1000, higher is more senior; equal levels are peers). After changing the demo, run `endpoint sync` and `demo seed` again to add the new grants.
 
 ## 5. Reset
 

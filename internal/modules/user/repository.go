@@ -166,6 +166,9 @@ func (r *Repository) List(ctx context.Context, p core.ListParams) (core.Page[Use
 	if err := r.fillGroupNames(ctx, ptrs); err != nil {
 		return page, err
 	}
+	if err := r.fillPositions(ctx, ptrs); err != nil {
+		return page, err
+	}
 	if err := r.fillUnits(ctx, ptrs); err != nil {
 		return page, err
 	}
@@ -182,6 +185,9 @@ func (r *Repository) GetByID(ctx context.Context, id string) (*User, error) {
 		return nil, err
 	}
 	if err := r.fillGroupNames(ctx, []*User{u}); err != nil {
+		return nil, err
+	}
+	if err := r.fillPositions(ctx, []*User{u}); err != nil {
 		return nil, err
 	}
 	if err := r.fillUnits(ctx, []*User{u}); err != nil {
@@ -233,6 +239,68 @@ func (r *Repository) fillGroupNames(ctx context.Context, users []*User) error {
 		}
 	}
 	return nil
+}
+
+// fillPositions sets PositionName on the users that have a position, with one query for all of them. Only
+// positions of the tenant in the context are read.
+func (r *Repository) fillPositions(ctx context.Context, users []*User) error {
+	var ids []string
+	seen := map[string]bool{}
+	for _, u := range users {
+		if u.PositionID != nil && !seen[*u.PositionID] {
+			seen[*u.PositionID] = true
+			ids = append(ids, *u.PositionID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	tid, ok := tenant.IDFrom(ctx)
+	if !ok {
+		return core.ErrNoTenant
+	}
+	var rows []struct{ PositionID, Name string }
+	err := database.From(ctx, r.db).Table("positions").
+		Select("position_id::text AS position_id, name").
+		Where("tenant_id = ? AND position_id IN ? AND deleted_at IS NULL", tid, ids).
+		Find(&rows).Error
+	if err != nil {
+		return fmt.Errorf("users: read positions: %w", err)
+	}
+	names := make(map[string]string, len(rows))
+	for _, row := range rows {
+		names[row.PositionID] = row.Name
+	}
+	for _, u := range users {
+		if u.PositionID == nil {
+			continue
+		}
+		if name, ok := names[*u.PositionID]; ok {
+			n := name
+			u.PositionName = &n
+		}
+	}
+	return nil
+}
+
+// PositionLevelOf is the level of a position of the tenant in the context. A position that does not exist is an
+// invalid input (the client sent a wrong id), not a missing resource.
+func (r *Repository) PositionLevelOf(ctx context.Context, positionID string) (int, error) {
+	tid, ok := tenant.IDFrom(ctx)
+	if !ok {
+		return 0, core.ErrNoTenant
+	}
+	var rows []int
+	err := database.From(ctx, r.db).Table("positions").
+		Where("tenant_id = ? AND position_id = ? AND deleted_at IS NULL", tid, positionID).
+		Limit(1).Pluck("level", &rows).Error
+	if err != nil {
+		return 0, fmt.Errorf("users: read position level: %w", err)
+	}
+	if len(rows) == 0 {
+		return 0, fmt.Errorf("%w: unknown position", core.ErrInvalidInput)
+	}
+	return rows[0], nil
 }
 
 // fillUnits sets UnitCode and UnitName on the users that have a unit, with one query for all of them. Only
