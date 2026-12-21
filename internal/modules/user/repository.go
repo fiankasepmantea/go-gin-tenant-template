@@ -283,6 +283,9 @@ type userGroupRow struct {
 	TenantID string `gorm:"column:tenant_id"`
 	UserID   string `gorm:"column:user_id"`
 	GroupID  string `gorm:"column:group_id"`
+	// Unique is filled by the database (user_group_unique); a row never writes it.
+	Unique    int64          `gorm:"column:user_group_unique;->"`
+	DeletedAt gorm.DeletedAt `gorm:"column:deleted_at"`
 }
 
 func (userGroupRow) TableName() string { return "user_groups" }
@@ -308,7 +311,7 @@ func (r *Repository) fillExtraGroups(ctx context.Context, users []*User) error {
 		SELECT ug.user_id::text AS user_id, g.group_id::text AS group_id, g.name AS name
 		FROM user_groups ug
 		JOIN groups g ON g.tenant_id = ug.tenant_id AND g.group_id = ug.group_id AND g.deleted_at IS NULL
-		WHERE ug.tenant_id = ? AND ug.user_id IN ?
+		WHERE ug.tenant_id = ? AND ug.deleted_at IS NULL AND ug.user_id IN ?
 		ORDER BY lower(g.name)`, tid, ids).Scan(&rows).Error
 	if err != nil {
 		return fmt.Errorf("users: read extra groups: %w", err)
@@ -344,9 +347,11 @@ func (r *Repository) SetExtraGroups(ctx context.Context, userID string, groupIDs
 	}
 	var err error
 	if len(groupIDs) == 0 {
-		err = conn.Exec("DELETE FROM user_groups WHERE tenant_id = ? AND user_id = ?", tid, userID).Error
+		err = conn.Exec("UPDATE user_groups SET deleted_at = now(), updated_at = now() "+
+			"WHERE tenant_id = ? AND user_id = ? AND deleted_at IS NULL", tid, userID).Error
 	} else {
-		err = conn.Exec("DELETE FROM user_groups WHERE tenant_id = ? AND user_id = ? AND group_id NOT IN ?",
+		err = conn.Exec("UPDATE user_groups SET deleted_at = now(), updated_at = now() "+
+			"WHERE tenant_id = ? AND user_id = ? AND deleted_at IS NULL AND group_id NOT IN ?",
 			tid, userID, groupIDs).Error
 	}
 	if err != nil {
@@ -359,7 +364,12 @@ func (r *Repository) SetExtraGroups(ctx context.Context, userID string, groupIDs
 	for _, id := range groupIDs {
 		rows = append(rows, userGroupRow{ID: idgen.New(), TenantID: tid, UserID: userID, GroupID: id})
 	}
-	err = conn.Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error
+	// The partial unique index (rows that are not deleted) is the conflict target: a group the user keeps is left alone.
+	err = conn.Clauses(clause.OnConflict{
+		Columns:     []clause.Column{{Name: "tenant_id"}, {Name: "user_id"}, {Name: "group_id"}},
+		TargetWhere: clause.Where{Exprs: []clause.Expression{clause.Expr{SQL: "deleted_at IS NULL"}}},
+		DoNothing:   true,
+	}).Create(&rows).Error
 	if err != nil {
 		return fmt.Errorf("users: add extra groups: %w", err)
 	}
@@ -428,7 +438,7 @@ func (r *Repository) ListTransfers(ctx context.Context, userID string) ([]Transf
 	rows := []Transfer{}
 	err := database.From(ctx, r.db).
 		Where("tenant_id = ? AND user_id = ?", tid, userID).
-		Order("created_at DESC, transfer_id DESC").Limit(200).Find(&rows).Error
+		Order("created_at DESC, user_transfer_id DESC").Limit(200).Find(&rows).Error
 	if err != nil {
 		return nil, fmt.Errorf("users: list transfers: %w", err)
 	}
@@ -471,7 +481,7 @@ func (r *Repository) ViewerOf(ctx context.Context, userID string) (Viewer, error
 	err := database.From(ctx, r.db).Raw(`
 		SELECT g.user_visibility FROM user_groups ug
 		JOIN groups g ON g.tenant_id = ug.tenant_id AND g.group_id = ug.group_id AND g.deleted_at IS NULL
-		WHERE ug.tenant_id = ? AND ug.user_id = ?`, tid, userID).Scan(&extra).Error
+		WHERE ug.tenant_id = ? AND ug.user_id = ? AND ug.deleted_at IS NULL`, tid, userID).Scan(&extra).Error
 	if err != nil {
 		return Viewer{}, fmt.Errorf("users: read viewer groups: %w", err)
 	}

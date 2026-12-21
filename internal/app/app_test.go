@@ -28,6 +28,11 @@ func TestRoutes(t *testing.T) {
 		"DELETE /api/v1/users/:id/avatar",
 		"GET /api/v1/users/:id/transfers",
 		"GET /api/v1/rbac/endpoints",
+		"GET /api/v1/public/tenants/:code/branding",
+		"GET /api/v1/public/tenants/:code/logo",
+		"GET /api/v1/tenant",
+		"PUT /api/v1/tenant/logo",
+		"DELETE /api/v1/tenant/logo",
 	} {
 		if !slices.Contains(got, want) {
 			t.Errorf("missing route %q in %v", want, got)

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -586,6 +587,14 @@ func TestUsersAPI_ProfileTransfersAndPicture(t *testing.T) {
 		t.Fatalf("default rank: %d %s", res.Status, res.Raw)
 	}
 	andi := userID(t, res)
+
+	// ?q= looks in name, username, email and the name of the group
+	for q, want := range map[string]bool{"ANDI": true, "satu": true, "x.test": true, "polsek": true, "polres": false, "zzz": false, "100%": false} {
+		res = call(t, e.r, http.MethodGet, base+"?q="+url.QueryEscape(q), admin, "")
+		if res.Status != 200 || strings.Contains(res.Raw, `"username":"andi"`) != want {
+			t.Fatalf("search %q: want found=%v, got %d %s", q, want, res.Status, res.Raw)
+		}
+	}
 	res = call(t, e.r, http.MethodPost, base, admin,
 		`{"username":"budi2","email":"budi2@x.test","name":"Budi Dua","password":"password-of-budi-aaa","group_id":"`+gb.ID+`","group_rank":7}`)
 	if res.Status != 201 || !strings.Contains(res.Raw, `"group_rank":7`) {

@@ -60,6 +60,7 @@ var userPolicy = request.ListPolicy{
 	Filterable: []string{"is_active", "group_id", "unit_id"},
 	Contains:   []string{"username", "email", "name"},
 	Sortable:   []string{"username", "email", "name", "created_at"},
+	Search:     true, // ?q=: name, username, email, and the name of the unit or group
 }
 
 // RegisterRoutes registers /users under rg (normally /api/v1).
@@ -94,6 +95,7 @@ func (h *Handler) Document(d *openapi.Doc) {
 	for _, c := range userPolicy.Filterable {
 		q = append(q, openapi.Param{Name: c, Description: "equality filter"})
 	}
+	q = append(q, openapi.Param{Name: "q", Description: "search: the text is in the name, username, email, unit name or group name, ignoring case"})
 	for _, c := range userPolicy.Contains {
 		q = append(q, openapi.Param{Name: c, Description: "contains the text, ignoring case"})
 	}

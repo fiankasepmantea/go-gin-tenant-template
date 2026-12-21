@@ -56,7 +56,7 @@ func (r *Repository) UserAccess(ctx context.Context, userID string) (UserAccess,
 		SELECT ug.group_id::text
 		FROM user_groups ug
 		JOIN groups g ON g.tenant_id = ug.tenant_id AND g.group_id = ug.group_id AND g.deleted_at IS NULL
-		WHERE ug.tenant_id = ? AND ug.user_id = ?
+		WHERE ug.tenant_id = ? AND ug.user_id = ? AND ug.deleted_at IS NULL
 		ORDER BY ug.group_id`, tenantID, userID).Scan(&extra).Error
 	if err != nil {
 		return UserAccess{}, fmt.Errorf("rbac: user extra groups: %w", err)

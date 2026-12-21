@@ -27,7 +27,7 @@ func TestSpec_CoversEveryRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, r := range Routes(modules) {
-		p := strings.NewReplacer(":id", "{id}", ":column", "{column}", ":value", "{value}").Replace(r.Path)
+		p := strings.NewReplacer(":id", "{id}", ":column", "{column}", ":value", "{value}", ":code", "{code}").Replace(r.Path)
 		if _, ok := doc.Paths[p][strings.ToLower(r.Method)]; !ok {
 			t.Errorf("%s %s is not in the document", r.Method, r.Path)
 		}

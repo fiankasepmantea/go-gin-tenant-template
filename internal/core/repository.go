@@ -104,6 +104,10 @@ func likePattern(text string) string {
 	return "%" + r.Replace(text) + "%"
 }
 
+// LikePattern is the pattern for a case-insensitive "contains" ILIKE ... ESCAPE '\\' of text. For server code that
+// builds a Condition (for example a search over several columns).
+func LikePattern(text string) string { return likePattern(text) }
+
 // Condition is a raw SQL condition with placeholders, for limits a plain column filter cannot express (for
 // example "the user is in this unit or in a unit below it"). It is written by server code only: never build
 // SQL or arguments from client input.
@@ -130,6 +134,9 @@ type ListParams struct {
 	// Conditions are extra raw conditions, combined with AND. Server code only, see Condition.
 	Conditions []Condition
 	Sort       []Sort // the primary key is always added last, so paging is stable
+	// Search is the free text of ?q=. The repository ignores it: the module that offers a search turns it into a
+	// Condition (it knows which columns and joined names to look in).
+	Search string
 
 	// CreatedFrom (inclusive) and CreatedBefore (exclusive) bound the created_at column. Zero means unbounded.
 	CreatedFrom   time.Time
