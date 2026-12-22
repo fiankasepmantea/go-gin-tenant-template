@@ -35,6 +35,9 @@ type User struct {
 	// AvatarFileID is the picture of the user: a file of the tenant (see the file module); nil means none. It is
 	// set with PUT /users/:id/avatar, not with the update.
 	AvatarFileID *string `gorm:"column:avatar_file_id" json:"avatar_file_id"`
+	// CanManage tells whether the user who asked may edit, deactivate, delete or read the history of this user. It is
+	// filled in lists and single reads for the user who asked; it is not a column.
+	CanManage bool `gorm:"-" json:"can_manage"`
 	// GroupName is filled by the repository when users are read (nil: no group). It is not a column.
 	GroupName    *string        `gorm:"-" json:"group_name"`
 	Username     string         `gorm:"column:username" json:"username"`

@@ -9,6 +9,7 @@ import (
 )
 
 type fakeStore struct {
+	listed  core.ListParams
 	created *Group
 	changed map[string]any
 	users   int64
@@ -19,7 +20,8 @@ func (f *fakeStore) Create(_ context.Context, e *Group) error { f.created = e; r
 func (f *fakeStore) GetByID(context.Context, string) (*Group, error) {
 	return nil, core.ErrNotFound
 }
-func (f *fakeStore) List(context.Context, core.ListParams) (core.Page[Group], error) {
+func (f *fakeStore) List(_ context.Context, p core.ListParams) (core.Page[Group], error) {
+	f.listed = p
 	return core.Page[Group]{}, nil
 }
 func (f *fakeStore) Update(_ context.Context, _ string, fields map[string]any) error {

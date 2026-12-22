@@ -161,12 +161,43 @@ func TestDemoPlan_CommanderCanUseTheScreens(t *testing.T) {
 		"GET /api/v1/users", "POST /api/v1/users", "PATCH /api/v1/users/:id", "DELETE /api/v1/users/:id", "POST /api/v1/users/import",
 		"GET /api/v1/units", "POST /api/v1/units", "PATCH /api/v1/units/:id", "DELETE /api/v1/units/:id",
 		"GET /api/v1/groups", "GET /api/v1/positions",
+		"GET /api/v1/users/import/template", "GET /api/v1/units/import/template", "POST /api/v1/units/import",
+		"GET /api/v1/positions/import/template", "POST /api/v1/positions/import",
 	} {
 		if !have[want] {
 			t.Errorf("komando has no grant for %q", want)
 		}
 	}
-	if have["POST /api/v1/groups"] {
+	if have["POST /api/v1/groups"] || have["POST /api/v1/groups/import"] {
 		t.Error("komando must not create groups (the permissions are the job of the administrator)")
+	}
+}
+
+// A member of a unit only reads: a button that changes something must not be granted, and the two members of the
+// same polsek are peers (the demo of the rule "you manage only the levels below yours").
+func TestDemoPlan_MemberOnlyReads(t *testing.T) {
+	org := demoPlan("demo")[2]
+	var anggota demoGroup
+	for _, g := range org.Groups {
+		if g.Name == "anggota" {
+			anggota = g
+		}
+	}
+	if anggota.Name == "" || anggota.Visibility != group.VisibilityUnit {
+		t.Fatal("the organisation demo needs an anggota group that sees by unit")
+	}
+	for _, e := range anggota.Endpoints {
+		if m, _, _ := strings.Cut(e, " "); m != "GET" && e != "PUT "+routeAvatar {
+			t.Errorf("anggota must only read, but has %q", e)
+		}
+	}
+	peers := 0
+	for _, u := range org.Users {
+		if u.Group == "anggota" && u.UnitCode == "1234567" && u.Rank == 10 {
+			peers++
+		}
+	}
+	if peers != 2 {
+		t.Errorf("the demo needs two peers in Polsek Cibiru, found %d", peers)
 	}
 }

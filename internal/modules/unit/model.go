@@ -10,11 +10,14 @@ import (
 )
 
 type Unit struct {
-	ID        string         `gorm:"column:unit_id;primaryKey" json:"unit_id"`
-	Unique    int64          `gorm:"column:unit_unique;->" json:"unit_unique"`
-	TenantID  string         `gorm:"column:tenant_id" json:"tenant_id"`
-	Code      string         `gorm:"column:code" json:"code"`
-	Name      string         `gorm:"column:name" json:"name"`
+	ID       string `gorm:"column:unit_id;primaryKey" json:"unit_id"`
+	Unique   int64  `gorm:"column:unit_unique;->" json:"unit_unique"`
+	TenantID string `gorm:"column:tenant_id" json:"tenant_id"`
+	Code     string `gorm:"column:code" json:"code"`
+	Name     string `gorm:"column:name" json:"name"`
+	// CanManage tells whether the user who asked may edit or delete the unit (only a tenant-wide user, or a unit
+	// below the own one). It is filled for lists and single reads; it is not a column.
+	CanManage bool           `gorm:"-" json:"can_manage"`
 	CreatedAt time.Time      `gorm:"column:created_at" json:"created_at"`
 	UpdatedAt time.Time      `gorm:"column:updated_at" json:"updated_at"`
 	DeletedAt gorm.DeletedAt `gorm:"column:deleted_at;index" json:"-"`

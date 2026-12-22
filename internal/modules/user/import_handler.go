@@ -74,7 +74,7 @@ func (h *Handler) importUsers(c *gin.Context) {
 		return
 	}
 
-	res, err := h.imp.Import(c.Request.Context(), data, dry)
+	res, err := h.imp.ImportAs(c.Request.Context(), h.actor(c), data, dry)
 	if err != nil {
 		h.failImport(c, err)
 		return

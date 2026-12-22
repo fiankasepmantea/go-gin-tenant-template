@@ -240,12 +240,15 @@ func TestService_LimitedViewer(t *testing.T) {
 	mine, other := strp("g1"), strp("g2")
 	setup := func() (*Service, *fakeStore) {
 		s, st, _ := newSvc()
-		st.viewer = Viewer{UserID: "me", GroupID: mine, Limited: true}
+		st.viewer = Viewer{UserID: "me", GroupID: mine, Rank: 5, Limited: true}
 		st.users = map[string]*User{
-			"mate":     {ID: "mate", GroupID: mine},
+			"mate":     {ID: "mate", GroupID: mine}, // a lower level than the viewer
+			"peer":     {ID: "peer", GroupID: mine, GroupRank: 5},
+			"boss":     {ID: "boss", GroupID: mine, GroupRank: 5},
 			"stranger": {ID: "stranger", GroupID: other},
 			"nogroup":  {ID: "nogroup"},
 		}
+		st.users["boss"].GroupRank = 5
 		return s, st
 	}
 
@@ -280,6 +283,40 @@ func TestService_LimitedViewer(t *testing.T) {
 		}
 	})
 
+	t.Run("a peer cannot be changed, deleted or read the history of", func(t *testing.T) {
+		s, st := setup()
+		on := true
+		if _, err := s.Update(ctx, "me", "peer", Changes{IsActive: &on}); !errors.Is(err, ErrOutsideGroup) {
+			t.Errorf("update peer: %v", err)
+		}
+		if err := s.Delete(ctx, "me", "peer"); !errors.Is(err, ErrOutsideGroup) || st.deleted != "" {
+			t.Errorf("delete peer: %v", err)
+		}
+		if err := s.SetPasswordAs(ctx, "me", "peer", "a-long-enough-password"); !errors.Is(err, ErrOutsideGroup) {
+			t.Errorf("password of a peer: %v", err)
+		}
+		if _, err := s.TransfersAs(ctx, "me", "peer"); !errors.Is(err, ErrOutsideGroup) {
+			t.Errorf("history of a peer: %v", err)
+		}
+		// the viewer still sees the peer, and reads their own history
+		if _, err := s.GetVisible(ctx, "me", "peer"); err != nil {
+			t.Errorf("see a peer: %v", err)
+		}
+		if _, err := s.TransfersAs(ctx, "me", "me"); err != nil {
+			t.Errorf("own history: %v", err)
+		}
+	})
+
+	t.Run("can_manage tells which users the viewer may change", func(t *testing.T) {
+		s, _ := setup()
+		if u, err := s.GetVisible(ctx, "me", "mate"); err != nil || !u.CanManage {
+			t.Errorf("a lower level: %+v %v", u, err)
+		}
+		if u, err := s.GetVisible(ctx, "me", "peer"); err != nil || u.CanManage {
+			t.Errorf("a peer: %+v %v", u, err)
+		}
+	})
+
 	t.Run("update: no moving to another group or out of the group", func(t *testing.T) {
 		s, _ := setup()
 		for _, g := range []string{"g2", ""} {
@@ -299,7 +336,7 @@ func TestService_LimitedViewer(t *testing.T) {
 		if _, err := s.Update(ctx, "me", "me", Changes{GroupID: strp("")}); err != nil {
 			t.Errorf("own profile, still no group: %v", err)
 		}
-		st.viewer = Viewer{UserID: "me", GroupID: mine, Limited: true}
+		st.viewer = Viewer{UserID: "me", GroupID: mine, Rank: 5, Limited: true}
 		st.users["mate"] = &User{ID: "mate", GroupID: mine}
 		if _, err := s.Update(ctx, "me", "mate", Changes{GroupID: strp("g1")}); err != nil {
 			t.Errorf("same group sent back: %v", err)
@@ -371,12 +408,13 @@ func TestService_Hierarchy(t *testing.T) {
 		viewer Viewer
 		target string
 		want   error // nil: visible
+		change error // nil: the viewer may change the user (a peer is seen but not changed)
 	}{
-		{"manager sees staff", manager, "dedi", nil},
-		{"manager sees themselves", manager, "budi", nil},
-		{"staff sees a peer", staff, "agus", nil},
-		{"staff sees themselves", staff, "dedi", nil},
-		{"staff does not see the manager", staff, "budi", core.ErrNotFound},
+		{"manager sees staff", manager, "dedi", nil, nil},
+		{"manager sees themselves", manager, "budi", nil, nil},
+		{"staff sees a peer but cannot change them", staff, "agus", nil, ErrOutsideGroup},
+		{"staff sees themselves", staff, "dedi", nil, nil},
+		{"staff does not see the manager", staff, "budi", core.ErrNotFound, core.ErrNotFound},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -384,14 +422,14 @@ func TestService_Hierarchy(t *testing.T) {
 			if _, err := s.GetVisible(ctx, tc.viewer.UserID, tc.target); !errors.Is(err, tc.want) {
 				t.Errorf("get: err = %v, want %v", err, tc.want)
 			}
-			// editing and deleting follow what is visible
+			// editing and deleting need a level above the user: from above you manage, beside you only look
 			on := true
-			if _, err := s.Update(ctx, tc.viewer.UserID, tc.target, Changes{IsActive: &on}); !errors.Is(err, tc.want) {
-				t.Errorf("update: err = %v, want %v", err, tc.want)
+			if _, err := s.Update(ctx, tc.viewer.UserID, tc.target, Changes{IsActive: &on}); !errors.Is(err, tc.change) {
+				t.Errorf("update: err = %v, want %v", err, tc.change)
 			}
 			if tc.target != tc.viewer.UserID {
-				if err := s.SetPasswordAs(ctx, tc.viewer.UserID, tc.target, "a-long-enough-password"); !errors.Is(err, tc.want) {
-					t.Errorf("password: err = %v, want %v", err, tc.want)
+				if err := s.SetPasswordAs(ctx, tc.viewer.UserID, tc.target, "a-long-enough-password"); !errors.Is(err, tc.change) {
+					t.Errorf("password: err = %v, want %v", err, tc.change)
 				}
 			}
 		})
@@ -400,9 +438,6 @@ func TestService_Hierarchy(t *testing.T) {
 	t.Run("nobody can be given a rank above the own", func(t *testing.T) {
 		s := setup(staff)
 		for _, r := range []int{2, 10, 1000} {
-			if _, err := s.Update(ctx, "dedi", "agus", Changes{GroupRank: &r}); !errors.Is(err, ErrAboveRank) {
-				t.Errorf("update to %d: err = %v, want ErrAboveRank", r, err)
-			}
 			if _, err := s.Update(ctx, "dedi", "dedi", Changes{GroupRank: &r}); !errors.Is(err, ErrAboveRank) {
 				t.Errorf("lift self to %d: err = %v, want ErrAboveRank", r, err)
 			}
@@ -411,7 +446,7 @@ func TestService_Hierarchy(t *testing.T) {
 			}
 		}
 		same := 1
-		if _, err := s.Update(ctx, "dedi", "agus", Changes{GroupRank: &same}); err != nil {
+		if _, err := s.Update(ctx, "dedi", "dedi", Changes{GroupRank: &same}); err != nil {
 			t.Errorf("same rank: %v", err)
 		}
 	})
@@ -445,6 +480,7 @@ func TestService_Units(t *testing.T) {
 			"jateng":  {ID: "jateng", GroupID: kom, GroupRank: 5, UnitID: strp("u124"), UnitCode: unit("124")},
 			"bandung": {ID: "bandung", GroupID: kom, GroupRank: 5, UnitID: strp("u12345"), UnitCode: unit("12345")},
 			"cibiru":  {ID: "cibiru", GroupID: kom, GroupRank: 5, UnitID: strp("u1234567"), UnitCode: unit("1234567")},
+			"jabar3":  {ID: "jabar3", GroupID: kom, GroupRank: 5, UnitID: strp("u123"), UnitCode: unit("123")}, // a peer of jabar
 			"nounit":  {ID: "nounit", GroupID: kom},
 		}
 		return s, st
@@ -629,10 +665,35 @@ func TestService_Units(t *testing.T) {
 		}
 	})
 
-	t.Run("import is refused", func(t *testing.T) {
+	t.Run("a commander sees a peer of the same unit but changes only lower levels and units below", func(t *testing.T) {
+		s, st := setup(jabar)
+		if u, err := s.GetVisible(ctx, "jabar", "jabar3"); err != nil || u.CanManage {
+			t.Errorf("peer: %+v %v", u, err)
+		}
+		on := true
+		if _, err := s.Update(ctx, "jabar", "jabar3", Changes{IsActive: &on}); !errors.Is(err, ErrOutsideGroup) {
+			t.Errorf("update peer: %v", err)
+		}
+		if err := s.Delete(ctx, "jabar", "jabar3"); !errors.Is(err, ErrOutsideGroup) || st.deleted != "" {
+			t.Errorf("delete peer: %v", err)
+		}
+		if _, err := s.TransfersAs(ctx, "jabar", "jabar3"); !errors.Is(err, ErrOutsideGroup) {
+			t.Errorf("history of a peer: %v", err)
+		}
+		if u, err := s.GetVisible(ctx, "jabar", "bandung"); err != nil || !u.CanManage {
+			t.Errorf("a unit below: %+v %v", u, err)
+		}
+	})
+
+	t.Run("import: a commander may, a member of a group that sees only its own may not", func(t *testing.T) {
 		s, _ := setup(jabar)
-		if err := s.CanImport(ctx, "jabar"); !errors.Is(err, ErrOutsideUnit) {
-			t.Errorf("import: %v", err)
+		if err := s.CanImport(ctx, "jabar"); err != nil {
+			t.Errorf("commander: %v", err)
+		}
+		s2, st, _ := newSvc()
+		st.viewer = Viewer{UserID: "me", GroupID: kom, Limited: true}
+		if err := s2.CanImport(ctx, "me"); !errors.Is(err, ErrOutsideGroup) {
+			t.Errorf("member: %v", err)
 		}
 	})
 }
@@ -720,7 +781,7 @@ func TestService_ExtraGroups(t *testing.T) {
 
 	t.Run("a limited viewer cannot hand out groups, but can send them back unchanged", func(t *testing.T) {
 		s, st, _ := newSvc()
-		st.viewer = Viewer{UserID: "me", GroupID: g, Limited: true}
+		st.viewer = Viewer{UserID: "me", GroupID: g, Rank: 5, Limited: true}
 		st.users = map[string]*User{
 			"me":   {ID: "me", GroupID: g},
 			"mate": {ID: "mate", GroupID: g, ExtraGroups: []GroupRef{{ID: "g2"}}},

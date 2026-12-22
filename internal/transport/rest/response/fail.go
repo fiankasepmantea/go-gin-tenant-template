@@ -21,6 +21,7 @@ import (
 //	core.ErrConflict                409 conflict
 //	core.ErrReference               422 validation_failed
 //	core.ErrInUse                   409 conflict ("still in use")
+//	core.ErrForbidden               403 forbidden
 //	core.ErrNoTenant                403 forbidden (a platform token on a tenant resource)
 //	other core.Err*                 400 invalid_request
 //	validation / JSON / body size   422 validation_failed, 400 invalid_request, 413 payload_too_large
@@ -47,6 +48,8 @@ func classify(err error, c *gin.Context) *Error {
 		return &Error{Code: CodeConflict, Message: "The record is still in use and cannot be deleted."}
 	case errors.Is(err, core.ErrReference):
 		return &Error{Code: CodeValidationFailed, Message: "A referenced record does not exist."}
+	case errors.Is(err, core.ErrForbidden):
+		return &Error{Code: CodeForbidden, Message: "You are not allowed to do this with this record."}
 	case errors.Is(err, core.ErrNoTenant):
 		return &Error{Code: CodeForbidden, Message: "A tenant context is required for this resource."}
 	case errors.Is(err, database.ErrUnavailable):

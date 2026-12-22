@@ -623,8 +623,8 @@ func (p *Provisioner) SyncEndpoints(ctx context.Context, routes []endpoint.Route
 	return res, nil
 }
 
-// CreatePosition adds a position with its level (0-1000, higher is more senior) to the tenant.
-func (p *Provisioner) CreatePosition(ctx context.Context, tenantCode, name string, level int) (*position.Position, error) {
+// CreatePosition adds a position with its level (0-1000, higher is more senior) and a description to the tenant.
+func (p *Provisioner) CreatePosition(ctx context.Context, tenantCode, name string, level int, description string) (*position.Position, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || len(name) > 100 {
 		return nil, errors.New("position name must be 1-100 characters")
@@ -633,7 +633,7 @@ func (p *Provisioner) CreatePosition(ctx context.Context, tenantCode, name strin
 	if err != nil {
 		return nil, err
 	}
-	pos := &position.Position{Name: name, Level: level}
+	pos := &position.Position{Name: name, Level: level, Description: description}
 	err = p.tx(ctx, auth.LevelTenant, func(ctx context.Context) error {
 		return position.NewService(p.pos).Create(ctx, pos)
 	})
@@ -641,6 +641,30 @@ func (p *Provisioner) CreatePosition(ctx context.Context, tenantCode, name strin
 		return nil, conflictOr(err, "position "+name+" in this tenant")
 	}
 	return pos, nil
+}
+
+// SetPositionDescription sets the description of the position with the given name (used when a demo runs again
+// on a tenant whose positions exist without one).
+func (p *Provisioner) SetPositionDescription(ctx context.Context, tenantCode, name, description string) error {
+	ctx, err := p.tenantByCode(ctx, tenantCode)
+	if err != nil {
+		return err
+	}
+	return p.tx(ctx, auth.LevelTenant, func(ctx context.Context) error {
+		conn, err := p.pos.Conn(ctx)
+		if err != nil {
+			return err
+		}
+		res := conn.Model(&position.Position{}).Where("lower(name) = lower(?)", strings.TrimSpace(name)).
+			Update("description", strings.TrimSpace(description))
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return fmt.Errorf("position %q does not exist in this tenant", name)
+		}
+		return nil
+	})
 }
 
 // SetUserPosition gives a user of the tenant the position with the given name, and the level of the position.

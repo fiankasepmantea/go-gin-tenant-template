@@ -19,6 +19,9 @@ var (
 	ErrInUse = errors.New("record is in use")
 	// ErrInvalidInput: the database rejected a value (wrong type, NOT NULL, CHECK constraint).
 	ErrInvalidInput = errors.New("invalid value")
+	// ErrForbidden: the user may see the record but is not allowed to do this to it (a level too low, outside the
+	// own branch of the hierarchy).
+	ErrForbidden = errors.New("not allowed")
 	// ErrInvalidColumn: a column name used for filtering or sorting is not a plain identifier.
 	ErrInvalidColumn = errors.New("invalid column name")
 )

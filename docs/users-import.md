@@ -11,6 +11,10 @@ An administrator can create many users of the own tenant from one `.xlsx` file.
 Both routes are normal tenant endpoints: run `tenantctl endpoint sync`, then grant them to the group that may
 import (a group with `--all` already has them).
 
+A commander (a group whose visibility is `unit`) may import too: the users are created in the own group, from the own
+unit down, and a row with another group is refused (rule `outside`). A group that sees only its own members cannot
+import. Groups, units and positions have their own imports: see [hierarchy](hierarchy.md).
+
 ## The sheet
 
 The first sheet is read. Its first row names the columns, in any order (upper or lower case, extra columns ignored).

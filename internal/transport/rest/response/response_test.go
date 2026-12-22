@@ -123,6 +123,7 @@ func TestFail(t *testing.T) {
 		{"in use", core.ErrInUse, 409, CodeConflict, ""},
 		{"reference", core.ErrReference, 422, CodeValidationFailed, ""},
 		{"no tenant", core.ErrNoTenant, 403, CodeForbidden, ""},
+		{"forbidden", core.ErrForbidden, 403, CodeForbidden, ""},
 		{"no fields", core.ErrNoFields, 400, CodeInvalidRequest, ""},
 		{"protected field", fmt.Errorf("%w: tenant_id", core.ErrProtectedField), 400, CodeInvalidRequest, "tenant_id"},
 		{"invalid column", core.ErrInvalidColumn, 400, CodeInvalidRequest, ""},

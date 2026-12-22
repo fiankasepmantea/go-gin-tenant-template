@@ -13,15 +13,18 @@ import (
 const MaxLevel = 1000
 
 type Position struct {
-	ID          string         `gorm:"column:position_id;primaryKey" json:"position_id"`
-	Unique      int64          `gorm:"column:position_unique;->" json:"position_unique"`
-	TenantID    string         `gorm:"column:tenant_id" json:"tenant_id"`
-	Name        string         `gorm:"column:name" json:"name"`
-	Level       int            `gorm:"column:level" json:"level"`
-	Description string         `gorm:"column:description" json:"description"`
-	CreatedAt   time.Time      `gorm:"column:created_at" json:"created_at"`
-	UpdatedAt   time.Time      `gorm:"column:updated_at" json:"updated_at"`
-	DeletedAt   gorm.DeletedAt `gorm:"column:deleted_at;index" json:"-"`
+	ID          string `gorm:"column:position_id;primaryKey" json:"position_id"`
+	Unique      int64  `gorm:"column:position_unique;->" json:"position_unique"`
+	TenantID    string `gorm:"column:tenant_id" json:"tenant_id"`
+	Name        string `gorm:"column:name" json:"name"`
+	Level       int    `gorm:"column:level" json:"level"`
+	Description string `gorm:"column:description" json:"description"`
+	// CanManage tells whether the user who asked may edit or delete the position (only a tenant-wide user, or a
+	// level below the own one). It is filled for lists and single reads; it is not a column.
+	CanManage bool           `gorm:"-" json:"can_manage"`
+	CreatedAt time.Time      `gorm:"column:created_at" json:"created_at"`
+	UpdatedAt time.Time      `gorm:"column:updated_at" json:"updated_at"`
+	DeletedAt gorm.DeletedAt `gorm:"column:deleted_at;index" json:"-"`
 }
 
 func (*Position) TableName() string       { return "positions" }

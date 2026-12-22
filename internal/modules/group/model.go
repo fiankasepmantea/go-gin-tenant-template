@@ -15,7 +15,9 @@ const (
 )
 
 type Group struct {
-	ID          string `gorm:"column:group_id;primaryKey" json:"group_id"`
+	ID string `gorm:"column:group_id;primaryKey" json:"group_id"`
+	// CanManage is false for a limited user, who cannot change any group. Filled for lists and single reads.
+	CanManage   bool   `gorm:"-" json:"can_manage"`
 	Unique      int64  `gorm:"column:group_unique;->" json:"group_unique"`
 	TenantID    string `gorm:"column:tenant_id" json:"tenant_id"`
 	Name        string `gorm:"column:name" json:"name"`

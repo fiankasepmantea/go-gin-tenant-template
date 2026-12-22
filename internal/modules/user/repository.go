@@ -545,22 +545,34 @@ func (r *Repository) ViewerOf(ctx context.Context, userID string) (Viewer, error
 	if row.Visibility != nil {
 		visibilities = append(visibilities, *row.Visibility)
 	}
-	var extra []string
+	var extra []struct {
+		GroupID    string
+		Visibility string
+	}
 	err := database.From(ctx, r.db).Raw(`
-		SELECT g.user_visibility FROM user_groups ug
+		SELECT g.group_id::text AS group_id, g.user_visibility AS visibility FROM user_groups ug
 		JOIN groups g ON g.tenant_id = ug.tenant_id AND g.group_id = ug.group_id AND g.deleted_at IS NULL
 		WHERE ug.tenant_id = ? AND ug.user_id = ? AND ug.deleted_at IS NULL`, tid, userID).Scan(&extra).Error
 	if err != nil {
 		return Viewer{}, fmt.Errorf("users: read viewer groups: %w", err)
 	}
-	limited, byUnit := widestVisibility(append(visibilities, extra...))
+	var groupIDs []string
+	if row.GroupID != nil {
+		groupIDs = append(groupIDs, *row.GroupID)
+	}
+	for _, e := range extra {
+		visibilities = append(visibilities, e.Visibility)
+		groupIDs = append(groupIDs, e.GroupID)
+	}
+	limited, byUnit := widestVisibility(visibilities)
 	v := Viewer{
-		UserID:  userID,
-		GroupID: row.GroupID,
-		Rank:    row.GroupRank,
-		Limited: limited,
-		ByUnit:  byUnit,
-		UnitID:  row.UnitID,
+		UserID:   userID,
+		GroupID:  row.GroupID,
+		GroupIDs: groupIDs,
+		Rank:     row.GroupRank,
+		Limited:  limited,
+		ByUnit:   byUnit,
+		UnitID:   row.UnitID,
 	}
 	if row.UnitCode != nil {
 		v.UnitCode = *row.UnitCode
