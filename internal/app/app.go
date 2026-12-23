@@ -167,7 +167,23 @@ func userModule(d Deps, chain []gin.HandlerFunc, files *file.Service) (*user.Han
 		}
 		return g.ID, nil
 	}
+	units := unit.NewRepository(d.DB)
+	positions := position.NewRepository(d.DB)
+	unitByCode := func(ctx context.Context, code string) (string, error) {
+		u, err := units.FindByCode(ctx, code)
+		if err != nil {
+			return "", err
+		}
+		return u.ID, nil
+	}
+	positionByName := func(ctx context.Context, name string) (string, error) {
+		p, err := positions.FindByName(ctx, name)
+		if err != nil {
+			return "", err
+		}
+		return p.ID, nil
+	}
 	// /auth/profile and the pictures need a login and the tenant transaction, but no grant (authn, tenantTx).
 	scoped := append(slices.Clone(chain), scope.Middleware(svc.ScopeOf))
-	return user.NewHandler(svc, user.NewImporter(svc, users, lookup), chain...), user.NewSelfHandler(svc, chain[:2]...), scoped
+	return user.NewHandler(svc, user.NewImporter(svc, users, lookup).WithRefs(unitByCode, positionByName), chain...), user.NewSelfHandler(svc, chain[:2]...), scoped
 }

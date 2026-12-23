@@ -52,6 +52,7 @@ const (
 	routeGroups    = "/api/v1/groups"
 	routeUnits     = "/api/v1/units"
 	routeUnitByID  = "/api/v1/units/:id"
+	routeGroupByID = "/api/v1/groups/:id"
 	routePositions = "/api/v1/positions"
 	routeImport    = "/api/v1/users/import"
 
@@ -61,6 +62,8 @@ const (
 	routePositionsTemplate = "/api/v1/positions/import/template"
 	routePositionsImport   = "/api/v1/positions/import"
 	routePositionByID      = "/api/v1/positions/:id"
+	routeGroupsTemplate    = "/api/v1/groups/import/template"
+	routeGroupsImport      = "/api/v1/groups/import"
 
 	routeTransfers = "/api/v1/users/:id/transfers"
 	routeAvatar    = "/api/v1/users/:id/avatar"
@@ -114,8 +117,10 @@ func demoPlan(code string) []demoTenant {
 					Endpoints: []string{"GET " + routeUsers, "GET " + routeUserByID, "POST " + routeUsers, "PATCH " + routeUserByID,
 						// deleting stays inside what the commander sees and manages (the own group, the own unit and below)
 						"DELETE " + routeUserByID,
-						// the groups are read only (the pickers of the user form list them)
-						"GET " + routeGroups, "GET " + routePositions,
+						// the groups below the own level: read, add, change, delete and import (their permissions stay with the
+						// administrator); the lists also feed the pickers of the user form
+						"GET " + routeGroups, "POST " + routeGroups, "PATCH " + routeGroupByID, "DELETE " + routeGroupByID,
+						"GET " + routeGroupsTemplate, "POST " + routeGroupsImport, "GET " + routePositions,
 						// the commanders build their own tree of units and bulk-import their people
 						"GET " + routeUnits, "GET " + routeUnitByID, "POST " + routeUnits, "PATCH " + routeUnitByID, "DELETE " + routeUnitByID,
 						"POST " + routeImport, "GET " + routeImportTemplate,
@@ -124,6 +129,10 @@ func demoPlan(code string) []demoTenant {
 						"GET " + routeUnitsTemplate, "POST " + routeUnitsImport, "GET " + routePositionsTemplate, "POST " + routePositionsImport,
 						"POST " + routePositions, "PATCH " + routePositionByID, "DELETE " + routePositionByID, "GET " + routePositionByID,
 						// the history of moves and the picture of the users they manage
+						"GET " + routeTransfers, "PUT " + routeAvatar, "DELETE " + routeAvatar}},
+				{Name: "kapolsek", Description: "Commands a lowest unit: sees and manages the members below, adds nothing to the structure", Visibility: group.VisibilityUnit, DefaultRank: 40,
+					Endpoints: []string{"GET " + routeUsers, "GET " + routeUserByID, "PATCH " + routeUserByID, "DELETE " + routeUserByID,
+						"GET " + routeGroups, "GET " + routeUnits, "GET " + routeUnitByID, "GET " + routePositions, "GET " + routePositionByID,
 						"GET " + routeTransfers, "PUT " + routeAvatar, "DELETE " + routeAvatar}},
 				{Name: "anggota", Description: "A member: reads the users, units and positions of the own branch and cannot change anything", Visibility: group.VisibilityUnit, DefaultRank: 10,
 					Endpoints: []string{"GET " + routeUsers, "GET " + routeUserByID, "GET " + routeGroups, "GET " + routeUnits, "GET " + routeUnitByID,
@@ -146,15 +155,16 @@ func demoPlan(code string) []demoTenant {
 				{"poldajateng", "Kapolda Jateng", "komando", 50, "124"},
 				{"polresbandung", "Kapolres Bandung", "komando", 50, "12345"},
 				{"polrestabes", "Kapolrestabes Semarang", "komando", 50, "12456"},
-				{"polsekcibiru", "Kapolsek Cibiru", "komando", 50, "1234567"},
+				{"polsekcibiru", "Kapolsek Cibiru", "kapolsek", 50, "1234567"},
 				{"anggotacibiru", "Anggota Polsek Cibiru (A)", "anggota", 10, "1234567"},
 				{"anggotacibiru2", "Anggota Polsek Cibiru (B)", "anggota", 10, "1234567"},
-				{"polsekbuahbatu", "Kapolsek Buahbatu", "komando", 50, "1234568"},
-				{"polsekbanyumanik", "Kapolsek Banyumanik", "komando", 50, "1245678"},
+				{"polsekbuahbatu", "Kapolsek Buahbatu", "kapolsek", 50, "1234568"},
+				{"anggotabuahbatu", "Anggota Polsek Buahbatu", "anggota", 10, "1234568"},
+				{"polsekbanyumanik", "Kapolsek Banyumanik", "kapolsek", 50, "1245678"},
 			},
 			Positions: []demoPosition{
 				{"Komandan", 50, "Commands a unit: sees and manages the own unit and every unit below", []string{"mabes", "poldajabar", "poldajateng", "polresbandung", "polrestabes", "polsekcibiru", "polsekbuahbatu", "polsekbanyumanik"}},
-				{"Anggota", 10, "Member of a unit: reads only, sees the own branch of the tree", []string{"anggotacibiru", "anggotacibiru2"}},
+				{"Anggota", 10, "Member of a unit: reads only, sees the own branch of the tree", []string{"anggotacibiru", "anggotacibiru2", "anggotabuahbatu"}},
 			},
 		},
 	}

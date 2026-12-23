@@ -51,13 +51,32 @@ refuses the whole file (`dry_run=true` only checks).
 | Units | `GET /units/import/template` | `POST /units/import` | `code, name` |
 | Positions | `GET /positions/import/template` | `POST /positions/import` | `name, level`; optional `description` |
 
-A commander imports users into the own group and from the own unit down, units below the own unit and positions
-below the own level. Only a user who sees the whole tenant imports groups. Grant the endpoints per group like any
-other (`endpoint sync`, then the permissions screen).
+A commander imports users into the own group and the groups below it, from the own unit down, units below the own
+unit, positions below the own level and groups below the own level. Grant the endpoints per group like any other
+(`endpoint sync`, then the permissions screen).
+
+## Groups below a commander
+
+A group is **below** a commander when its default level is above 0 and under the commander's own level. A group
+without a level (an administrator group) is never below anyone. A commander:
+
+- sees the own groups and the groups below, and nothing else;
+- adds, changes, deletes and imports groups below, but never one at the own level or above, and never one that
+  shows the whole tenant (an added group shows the own unit and below by default);
+- manages the users of the own group and of the groups below, in the units below the own unit (and the users of the
+  own unit with a lower level), and can add users to those groups;
+- never decides permissions: the permissions of a group stay with the users who see the whole tenant.
+
+A member (same level as the other members, or a group that shows only its own members) sees the own groups and
+changes none of them.
+
+A group head below the top levels (the demo group `kapolsek`) can manage the members below but has no grant to add
+users, import, or change the structure: the screens hide those buttons.
 
 ## Demo
 
-`demo seed` creates the organisation `demo-mabes` with the groups `komando` (commanders) and `anggota` (read only),
+`demo seed` creates the organisation `demo-mabes` with the groups `komando` (commanders), `kapolsek` (heads of a
+lowest unit: manage the members, add nothing) and `anggota` (read only),
 and two peers `anggotacibiru` (A) and `anggotacibiru2` (B) in Polsek Cibiru, plus Polsek Buahbatu beside it. Sign in
 as A: B is listed but cannot be changed; Buahbatu does not appear in the units; groups and positions show only what
 belongs to A.

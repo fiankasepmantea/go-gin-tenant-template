@@ -49,9 +49,9 @@ func groupResource(svc *group.Service) resource {
 			"Fill the Groups sheet, one group per row, then upload the file. Only the first sheet is read.",
 			"name: up to 100 characters, unique in the tenant.",
 			"description (optional): up to 500 characters.",
-			"user_visibility (optional): tenant (sees everyone), unit (own unit and the units below) or group (own group only). Empty means tenant.",
+			"user_visibility (optional): tenant (sees everyone), unit (own unit and the units below) or group (own group only). Empty means tenant, or unit when you do not see the whole tenant.",
 			"default_rank (optional): the level a new member gets, 0 to 1000. Empty means 0.",
-			"Only users who see the whole tenant can import groups.",
+			"You can add only groups with a default_rank above 0 and below your own level, that never show the whole tenant, unless you see the whole tenant.",
 		},
 		plan: func(rows []row) ([]func(context.Context) error, []problem) {
 			var (
@@ -66,8 +66,7 @@ func groupResource(svc *group.Service) resource {
 				}
 				vis := strings.ToLower(r.V["user_visibility"])
 				switch vis {
-				case "":
-					vis = group.VisibilityTenant
+				case "": // the service decides: tenant, or unit for a commander
 				case group.VisibilityTenant, group.VisibilityGroup, group.VisibilityUnit:
 				default:
 					problems = append(problems, problem{r.Line, "user_visibility", "format"})

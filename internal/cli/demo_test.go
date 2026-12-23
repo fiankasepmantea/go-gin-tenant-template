@@ -160,7 +160,8 @@ func TestDemoPlan_CommanderCanUseTheScreens(t *testing.T) {
 	for _, want := range []string{
 		"GET /api/v1/users", "POST /api/v1/users", "PATCH /api/v1/users/:id", "DELETE /api/v1/users/:id", "POST /api/v1/users/import",
 		"GET /api/v1/units", "POST /api/v1/units", "PATCH /api/v1/units/:id", "DELETE /api/v1/units/:id",
-		"GET /api/v1/groups", "GET /api/v1/positions",
+		"GET /api/v1/groups", "POST /api/v1/groups", "PATCH /api/v1/groups/:id", "DELETE /api/v1/groups/:id",
+		"GET /api/v1/groups/import/template", "POST /api/v1/groups/import", "GET /api/v1/positions",
 		"GET /api/v1/users/import/template", "GET /api/v1/units/import/template", "POST /api/v1/units/import",
 		"GET /api/v1/positions/import/template", "POST /api/v1/positions/import",
 	} {
@@ -168,8 +169,43 @@ func TestDemoPlan_CommanderCanUseTheScreens(t *testing.T) {
 			t.Errorf("komando has no grant for %q", want)
 		}
 	}
-	if have["POST /api/v1/groups"] || have["POST /api/v1/groups/import"] {
-		t.Error("komando must not create groups (the permissions are the job of the administrator)")
+	for e := range have {
+		if strings.Contains(e, "/permissions") || strings.Contains(e, "rbac") {
+			t.Errorf("komando must not decide permissions (the job of the administrator): %q", e)
+		}
+	}
+}
+
+// A Kapolsek manages the members below but adds nothing to the structure: no add, import or structure buttons.
+func TestDemoPlan_KapolsekManagesMembersOnly(t *testing.T) {
+	org := demoPlan("demo")[2]
+	var kap demoGroup
+	for _, g := range org.Groups {
+		if g.Name == "kapolsek" {
+			kap = g
+		}
+	}
+	if kap.Name == "" || kap.Visibility != group.VisibilityUnit || kap.DefaultRank >= 50 {
+		t.Fatalf("the demo needs a kapolsek group that sees by unit, below the commanders: %+v", kap)
+	}
+	have := map[string]bool{}
+	for _, e := range kap.Endpoints {
+		have[e] = true
+	}
+	for _, want := range []string{"PATCH /api/v1/users/:id", "DELETE /api/v1/users/:id", "GET /api/v1/users/:id/transfers"} {
+		if !have[want] {
+			t.Errorf("kapolsek has no grant for %q", want)
+		}
+	}
+	for _, no := range []string{"POST /api/v1/users", "POST /api/v1/users/import", "POST /api/v1/units", "POST /api/v1/positions", "POST /api/v1/groups"} {
+		if have[no] {
+			t.Errorf("kapolsek must not have %q", no)
+		}
+	}
+	for _, u := range org.Users {
+		if strings.HasPrefix(u.Username, "polsek") && u.Group != "kapolsek" {
+			t.Errorf("%s is the head of a polsek and belongs to kapolsek, not %s", u.Username, u.Group)
+		}
 	}
 }
 

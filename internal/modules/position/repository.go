@@ -2,7 +2,9 @@ package position
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 
 	"gorm.io/gorm"
 
@@ -48,4 +50,20 @@ func (r *Repository) SyncUsers(ctx context.Context, positionID string, level int
 		return fmt.Errorf("positions: sync the level of the users: %w", err)
 	}
 	return nil
+}
+
+// FindByName looks a position up by name in the tenant of the context (case-insensitive, like the unique index).
+func (r *Repository) FindByName(ctx context.Context, name string) (*Position, error) {
+	conn, err := r.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	p := new(Position)
+	if err := conn.Where("lower(name) = lower(?)", strings.TrimSpace(name)).Take(p).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, core.ErrNotFound
+		}
+		return nil, err
+	}
+	return p, nil
 }

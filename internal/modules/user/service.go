@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -44,8 +45,11 @@ type Viewer struct {
 	GroupID *string // nil: no group
 	// GroupIDs are all groups of the viewer: the primary one and the extra ones.
 	GroupIDs []string
-	Rank     int  // rank of the viewer in the group
-	Limited  bool // true: only the users of GroupID with a rank up to Rank (and the viewer) are visible
+	// LowerGroupIDs (ByUnit only) are the groups below the viewer: a default level above 0 and under the rank of the
+	// viewer. A commander works with the users of their own group and of these groups, never with a wider one.
+	LowerGroupIDs []string
+	Rank          int  // rank of the viewer in the group
+	Limited       bool // true: only the users of GroupID with a rank up to Rank (and the viewer) are visible
 
 	// ByUnit (always with Limited) means the group shows the own unit and the units below it instead of the
 	// own group. UnitID and UnitCode are the unit of the viewer; no unit means the viewer sees only themselves.
@@ -104,6 +108,15 @@ func sameGroupSet(requested []string, current []GroupRef) bool {
 	return true
 }
 
+// mayUseGroup tells whether a limited viewer may work with the users of a group (see them managed, add users to
+// it, move users into it): the own group, and for a commander also the groups below.
+func (v Viewer) mayUseGroup(id string) bool {
+	if v.GroupID != nil && *v.GroupID == id {
+		return true
+	}
+	return v.ByUnit && slices.Contains(v.LowerGroupIDs, id)
+}
+
 // below tells whether code is the code of a unit strictly below the viewer's unit: the viewer's code is a
 // proper prefix of it ("123" is above "12345").
 func (v Viewer) below(code string) bool {
@@ -125,9 +138,9 @@ func (v Viewer) seesByUnit(u *User) bool {
 // mayChange tells whether a limited viewer may change (edit, delete, reset the password of, read the history of)
 // a user they can see. The rule is the one of a hierarchy: from above you manage everything below, never a peer
 // and never someone above.
-//   - A viewer whose group shows units manages the users of their own group in the units below their own unit,
-//     and the users of their own unit with a lower level. Otherwise a commander could reset the password of an
-//     administrator who sits in a unit below.
+//   - A viewer whose group shows units manages the users of their own group and of the groups below it (see
+//     mayUseGroup) in the units below their own unit, and the users of their own unit with a lower level.
+//     Otherwise a commander could reset the password of an administrator who sits in a unit below.
 //   - A viewer whose group shows its own members manages the members with a lower level.
 //
 // Everybody may change themselves (the rules for what they may change are in Update).
@@ -136,7 +149,7 @@ func (v Viewer) mayChange(u *User) bool {
 		return true
 	}
 	if v.ByUnit {
-		if v.GroupID == nil || u.GroupID == nil || *u.GroupID != *v.GroupID || v.UnitCode == "" || u.UnitCode == nil {
+		if u.GroupID == nil || !v.mayUseGroup(*u.GroupID) || v.UnitCode == "" || u.UnitCode == nil {
 			return false
 		}
 		if *u.UnitCode == v.UnitCode {
@@ -435,7 +448,7 @@ func (s *Service) CreateAs(ctx context.Context, actorID string, in CreateInput) 
 	}
 	if in.GroupRank == nil {
 		gid := in.GroupID
-		if v.Limited {
+		if v.Limited && gid == nil {
 			gid = v.GroupID
 		}
 		if gid != nil {
@@ -448,14 +461,16 @@ func (s *Service) CreateAs(ctx context.Context, actorID string, in CreateInput) 
 		}
 	}
 	if v.Limited {
-		if v.GroupID == nil || (in.GroupID != nil && *in.GroupID != *v.GroupID) {
+		if v.GroupID == nil || (in.GroupID != nil && !v.mayUseGroup(*in.GroupID)) {
 			return nil, ErrOutsideGroup
 		}
 		// More groups mean more permissions: only a user who sees the whole tenant may hand them out.
 		if len(in.ExtraGroupIDs) > 0 {
 			return nil, ErrOutsideGroup
 		}
-		in.GroupID = v.GroupID
+		if in.GroupID == nil {
+			in.GroupID = v.GroupID
+		}
 		if v.ByUnit {
 			if v.UnitID == nil {
 				return nil, ErrOutsideUnit
@@ -567,7 +582,7 @@ func (s *Service) Update(ctx context.Context, actorID, id string, ch Changes) (*
 		}
 		// Such a user cannot move anyone (themselves included) to another group or out of it. Sending the
 		// group the user has now is not a move: forms send the group back unchanged.
-		if ch.GroupID != nil && !sameGroup(*ch.GroupID, target.GroupID) && (v.GroupID == nil || *ch.GroupID != *v.GroupID) {
+		if ch.GroupID != nil && !sameGroup(*ch.GroupID, target.GroupID) && !v.mayUseGroup(*ch.GroupID) {
 			return nil, ErrOutsideGroup
 		}
 		if v.ByUnit {
@@ -777,5 +792,6 @@ func (s *Service) ScopeOf(ctx context.Context, actorID string) (scope.Viewer, er
 		Rank:     v.Rank,
 		GroupIDs: v.GroupIDs,
 		UnitCode: v.UnitCode,
+		ByUnit:   v.ByUnit,
 	}, nil
 }
