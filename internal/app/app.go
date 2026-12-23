@@ -6,17 +6,20 @@ package app
 import (
 	"context"
 	"log/slog"
+	"slices"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/appversion"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/branding"
+	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/bulk"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/endpoint"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/file"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/group"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/position"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/rbac"
+	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/scope"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/session"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/tenant"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/unit"
@@ -68,16 +71,21 @@ func Modules(d Deps) []rest.Module {
 		auth.WithAccount(d.Account)
 	}
 
-	users, usersSelf := userModule(d, chain, files)
+	users, usersSelf, scoped := userModule(d, chain, files)
+	groups := group.NewService(group.NewRepository(d.DB))
+	units := unit.NewService(unit.NewRepository(d.DB))
+	positions := position.NewService(position.NewRepository(d.DB))
 
 	return []rest.Module{
 		auth,
-		group.NewHandler(group.NewService(group.NewRepository(d.DB)), chain...),
+		group.NewHandler(groups, scoped...),
 		users,
 		usersSelf,
-		unit.NewHandler(unit.NewService(unit.NewRepository(d.DB)), chain...),
-		position.NewHandler(position.NewService(position.NewRepository(d.DB)), chain...),
-		rbac.NewHandler(rbacSvc, group.NewRepository(d.DB), rbac.NewRepository(d.DB), chain...),
+		unit.NewHandler(units, scoped...),
+		position.NewHandler(positions, scoped...),
+		bulk.NewHandler(groups, units, positions, scoped...),
+		rbac.NewHandler(rbacSvc, group.NewRepository(d.DB), rbac.NewRepository(d.DB), scoped...),
+		rbac.NewMyPermissionsHandler(rbacSvc, chain[:2]...),
 		file.NewHandler(files, chain...),
 		branding.NewHandler(branding.NewService(tenant.NewRepository(d.DB), logos{files: files}, tenantRun(d)), chain...),
 		appversion.NewHandler(appversion.NewService(appversion.NewRepository(d.DB), d.Storage, appversion.Options{MaxPackageBytes: d.MaxAPK, Log: d.Log}), chain...),
@@ -147,7 +155,8 @@ func Routes(modules []rest.Module) []endpoint.Route {
 }
 
 // userModule wires /users with its importer. The importer finds groups by name through the group repository.
-func userModule(d Deps, chain []gin.HandlerFunc, files *file.Service) (*user.Handler, *user.SelfHandler) {
+// It also returns the chain with the scope middleware added, for the modules of the structure.
+func userModule(d Deps, chain []gin.HandlerFunc, files *file.Service) (*user.Handler, *user.SelfHandler, []gin.HandlerFunc) {
 	users := user.NewRepository(d.DB)
 	svc := user.NewService(users, session.NewRepository(d.DB), d.Hasher).WithPictures(pictures{files: files})
 	groups := group.NewRepository(d.DB)
@@ -159,5 +168,6 @@ func userModule(d Deps, chain []gin.HandlerFunc, files *file.Service) (*user.Han
 		return g.ID, nil
 	}
 	// /auth/profile and the pictures need a login and the tenant transaction, but no grant (authn, tenantTx).
-	return user.NewHandler(svc, user.NewImporter(svc, users, lookup), chain...), user.NewSelfHandler(svc, chain[:2]...)
+	scoped := append(slices.Clone(chain), scope.Middleware(svc.ScopeOf))
+	return user.NewHandler(svc, user.NewImporter(svc, users, lookup), chain...), user.NewSelfHandler(svc, chain[:2]...), scoped
 }

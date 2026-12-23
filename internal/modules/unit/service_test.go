@@ -9,6 +9,7 @@ import (
 )
 
 type fakeStore struct {
+	listed  core.ListParams
 	created *Unit
 	changed map[string]any
 	deleted bool
@@ -24,7 +25,8 @@ func (f *fakeStore) GetByID(context.Context, string) (*Unit, error) {
 	}
 	return f.unit, nil
 }
-func (f *fakeStore) List(context.Context, core.ListParams) (core.Page[Unit], error) {
+func (f *fakeStore) List(_ context.Context, p core.ListParams) (core.Page[Unit], error) {
+	f.listed = p
 	return core.Page[Unit]{}, nil
 }
 func (f *fakeStore) Update(_ context.Context, _ string, fields map[string]any) error {

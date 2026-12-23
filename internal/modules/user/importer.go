@@ -62,8 +62,27 @@ func NewImporter(users *Service, taken Taken, groups GroupLookup) *Importer {
 	return &Importer{users: users, taken: taken, groups: groups}
 }
 
-// Import reads an .xlsx file (see ReadSheet) and creates its users in the tenant of the context.
+// Import reads an .xlsx file (see ReadSheet) and creates its users in the tenant of the context, with no limit
+// on groups and units. Requests use ImportAs.
 func (im *Importer) Import(ctx context.Context, data []byte, dryRun bool) (*ImportResult, error) {
+	return im.ImportAs(ctx, "", data, dryRun)
+}
+
+// ImportAs is Import for the user actorID. A user who sees the whole tenant (or an empty actorID) imports without
+// limits. A user who sees units imports only into their own group and from their own unit down: a row with
+// another group is refused (rule "outside"), and every user is created through CreateAs, so the unit, the level
+// and the extra groups follow the same rules as adding one user by hand.
+func (im *Importer) ImportAs(ctx context.Context, actorID string, data []byte, dryRun bool) (*ImportResult, error) {
+	var viewer *Viewer
+	if actorID != "" {
+		v, err := im.users.store.ViewerOf(ctx, actorID)
+		if err != nil {
+			return nil, err
+		}
+		if v.Limited {
+			viewer = &v
+		}
+	}
 	rows, err := ReadSheet(data)
 	if err != nil {
 		return nil, err
@@ -71,6 +90,13 @@ func (im *Importer) Import(ctx context.Context, data []byte, dryRun bool) (*Impo
 	inputs, problems, err := im.check(ctx, rows)
 	if err != nil {
 		return nil, err
+	}
+	if viewer != nil {
+		for i, in := range inputs {
+			if in.GroupID != nil && (viewer.GroupID == nil || *in.GroupID != *viewer.GroupID) {
+				problems = append(problems, RowError{Line: rows[i].Line, Field: "group", Rule: "outside"})
+			}
+		}
 	}
 	if len(problems) > 0 {
 		return nil, newImportError(problems)
@@ -83,7 +109,13 @@ func (im *Importer) Import(ctx context.Context, data []byte, dryRun bool) (*Impo
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if _, err := im.users.Create(ctx, in); err != nil {
+		var err error
+		if viewer != nil {
+			_, err = im.users.CreateAs(ctx, actorID, in)
+		} else {
+			_, err = im.users.Create(ctx, in)
+		}
+		if err != nil {
 			if errors.Is(err, core.ErrConflict) { // someone created the same user after the check
 				return nil, newImportError([]RowError{{Line: rows[i].Line, Field: "username", Rule: "taken"}})
 			}

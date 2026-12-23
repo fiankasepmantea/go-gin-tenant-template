@@ -9,10 +9,12 @@ import (
 )
 
 type fakeStore struct {
+	listed   core.ListParams
 	created  *Position
 	changed  map[string]any
 	deleted  bool
 	exists   bool
+	level    int // the level of the position GetByID returns
 	users    int64
 	synced   bool
 	syncedTo int
@@ -23,9 +25,10 @@ func (f *fakeStore) GetByID(context.Context, string) (*Position, error) {
 	if !f.exists {
 		return nil, core.ErrNotFound
 	}
-	return &Position{}, nil
+	return &Position{Level: f.level}, nil
 }
-func (f *fakeStore) List(context.Context, core.ListParams) (core.Page[Position], error) {
+func (f *fakeStore) List(_ context.Context, p core.ListParams) (core.Page[Position], error) {
+	f.listed = p
 	return core.Page[Position]{}, nil
 }
 func (f *fakeStore) Update(_ context.Context, _ string, fields map[string]any) error {

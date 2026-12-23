@@ -150,7 +150,7 @@ func (s *Service) TransfersAs(ctx context.Context, actorID, id string) ([]Transf
 	if err != nil {
 		return nil, err
 	}
-	if err := s.requireSees(ctx, v, id); err != nil {
+	if err := s.requireVisible(ctx, v, id); err != nil {
 		return nil, err
 	}
 	if _, err := s.store.GetByID(ctx, id); err != nil {

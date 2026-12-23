@@ -31,9 +31,10 @@ type demoUnit struct{ Code, Name string }
 
 // demoPosition is a job of the tenant with its level; Holders are the usernames that hold it.
 type demoPosition struct {
-	Name    string
-	Level   int
-	Holders []string
+	Name        string
+	Level       int
+	Description string
+	Holders     []string
 }
 
 type demoTenant struct {
@@ -53,6 +54,13 @@ const (
 	routeUnitByID  = "/api/v1/units/:id"
 	routePositions = "/api/v1/positions"
 	routeImport    = "/api/v1/users/import"
+
+	routeImportTemplate    = "/api/v1/users/import/template"
+	routeUnitsTemplate     = "/api/v1/units/import/template"
+	routeUnitsImport       = "/api/v1/units/import"
+	routePositionsTemplate = "/api/v1/positions/import/template"
+	routePositionsImport   = "/api/v1/positions/import"
+	routePositionByID      = "/api/v1/positions/:id"
 
 	routeTransfers = "/api/v1/users/:id/transfers"
 	routeAvatar    = "/api/v1/users/:id/avatar"
@@ -86,8 +94,8 @@ func demoPlan(code string) []demoTenant {
 				{"deni", "Deni (staff)", "finansial", 10, ""},
 			},
 			Positions: []demoPosition{
-				{"Manajer", 50, []string{"budi"}},
-				{"Staf", 10, []string{"dedi", "agus", "deni"}},
+				{"Manajer", 50, "Leads the finance team and sees the staff", []string{"budi"}},
+				{"Staf", 10, "Finance staff; sees only the own group at the same level or below", []string{"dedi", "agus", "deni"}},
 			},
 		},
 		{
@@ -110,9 +118,16 @@ func demoPlan(code string) []demoTenant {
 						"GET " + routeGroups, "GET " + routePositions,
 						// the commanders build their own tree of units and bulk-import their people
 						"GET " + routeUnits, "GET " + routeUnitByID, "POST " + routeUnits, "PATCH " + routeUnitByID, "DELETE " + routeUnitByID,
-						"POST " + routeImport,
+						"POST " + routeImport, "GET " + routeImportTemplate,
+						// units and positions: the lists are limited to the own branch and the own level, and the screens
+						// import below the own unit and the own level only
+						"GET " + routeUnitsTemplate, "POST " + routeUnitsImport, "GET " + routePositionsTemplate, "POST " + routePositionsImport,
+						"POST " + routePositions, "PATCH " + routePositionByID, "DELETE " + routePositionByID, "GET " + routePositionByID,
 						// the history of moves and the picture of the users they manage
 						"GET " + routeTransfers, "PUT " + routeAvatar, "DELETE " + routeAvatar}},
+				{Name: "anggota", Description: "A member: reads the users, units and positions of the own branch and cannot change anything", Visibility: group.VisibilityUnit, DefaultRank: 10,
+					Endpoints: []string{"GET " + routeUsers, "GET " + routeUserByID, "GET " + routeGroups, "GET " + routeUnits, "GET " + routeUnitByID,
+						"GET " + routePositions, "GET " + routePositionByID, "PUT " + routeAvatar}},
 			},
 			Units: []demoUnit{
 				{"1", "Mabes"},
@@ -121,6 +136,7 @@ func demoPlan(code string) []demoTenant {
 				{"12345", "Polres Bandung"},
 				{"12456", "Polrestabes Semarang"},
 				{"1234567", "Polsek Cibiru"},
+				{"1234568", "Polsek Buahbatu"},
 				{"1245678", "Polsek Banyumanik"},
 			},
 			Users: []demoUser{
@@ -131,12 +147,14 @@ func demoPlan(code string) []demoTenant {
 				{"polresbandung", "Kapolres Bandung", "komando", 50, "12345"},
 				{"polrestabes", "Kapolrestabes Semarang", "komando", 50, "12456"},
 				{"polsekcibiru", "Kapolsek Cibiru", "komando", 50, "1234567"},
-				{"anggotacibiru", "Anggota Polsek Cibiru", "komando", 10, "1234567"},
+				{"anggotacibiru", "Anggota Polsek Cibiru (A)", "anggota", 10, "1234567"},
+				{"anggotacibiru2", "Anggota Polsek Cibiru (B)", "anggota", 10, "1234567"},
+				{"polsekbuahbatu", "Kapolsek Buahbatu", "komando", 50, "1234568"},
 				{"polsekbanyumanik", "Kapolsek Banyumanik", "komando", 50, "1245678"},
 			},
 			Positions: []demoPosition{
-				{"Komandan", 50, []string{"mabes", "poldajabar", "poldajateng", "polresbandung", "polrestabes", "polsekcibiru", "polsekbanyumanik"}},
-				{"Anggota", 10, []string{"anggotacibiru"}},
+				{"Komandan", 50, "Commands a unit: sees and manages the own unit and every unit below", []string{"mabes", "poldajabar", "poldajateng", "polresbandung", "polrestabes", "polsekcibiru", "polsekbuahbatu", "polsekbanyumanik"}},
+				{"Anggota", 10, "Member of a unit: reads only, sees the own branch of the tree", []string{"anggotacibiru", "anggotacibiru2"}},
 			},
 		},
 	}
@@ -156,7 +174,11 @@ func (p *Provisioner) SeedDemo(ctx context.Context, code, plainPassword string, 
 			}
 		}
 		for _, ps := range t.Positions {
-			if _, err := p.CreatePosition(ctx, t.Code, ps.Name, ps.Level); err != nil && !errors.Is(err, ErrAlreadyExists) {
+			_, err := p.CreatePosition(ctx, t.Code, ps.Name, ps.Level, ps.Description)
+			if errors.Is(err, ErrAlreadyExists) {
+				err = p.SetPositionDescription(ctx, t.Code, ps.Name, ps.Description)
+			}
+			if err != nil {
 				return fmt.Errorf("position %s/%s: %w", t.Code, ps.Name, err)
 			}
 		}

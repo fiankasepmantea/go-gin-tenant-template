@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -231,3 +232,45 @@ func (s *Service) InvalidateUser(tenantID, userID string) {
 
 // InvalidateEndpoints forgets the cached endpoint list (after a synchronization in this process).
 func (s *Service) InvalidateEndpoints() { s.epCache.Clear() }
+
+// Permissions lists what the signed-in tenant user may call, as "METHOD /api/v1/path" strings: the union of the
+// grants of all their groups. Screens use it to hide the buttons a user cannot use. It decides nothing: every
+// request is still checked by Authorize. A platform token has no tenant grants, so the list is empty.
+func (s *Service) Permissions(ctx context.Context, claims *auth.Claims) ([]string, error) {
+	out := []string{}
+	if claims == nil || claims.Level != auth.LevelTenant {
+		return out, nil
+	}
+	acc, err := s.userAccess(ctx, claims.TenantID, claims.UserID)
+	if err != nil {
+		return nil, fmt.Errorf("rbac: load user: %w", err)
+	}
+	groups := acc.ExtraGroupIDs
+	if acc.GroupID != nil {
+		groups = append([]string{*acc.GroupID}, groups...)
+	}
+	granted := map[string]struct{}{}
+	for _, g := range groups {
+		ids, err := s.grants(ctx, claims.TenantID, g)
+		if err != nil {
+			return nil, fmt.Errorf("rbac: load grants: %w", err)
+		}
+		for id := range ids {
+			granted[id] = struct{}{}
+		}
+	}
+	idx, err := s.endpointIndex(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("rbac: load endpoints: %w", err)
+	}
+	for _, ep := range idx {
+		if ep.Scope != endpoint.ScopeTenant || ep.IsPublic {
+			continue
+		}
+		if _, ok := granted[ep.ID]; ok {
+			out = append(out, ep.Method+" "+ep.Path)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}

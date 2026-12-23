@@ -7,8 +7,11 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
+	"github.com/fiankasepmantea/go-gin-tenant-template/internal/core"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/group"
+	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/scope"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/tenant"
+	"github.com/fiankasepmantea/go-gin-tenant-template/internal/transport/rest/middleware"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/transport/rest/openapi"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/transport/rest/request"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/transport/rest/response"
@@ -64,6 +67,10 @@ type endpointView struct {
 }
 
 func (h *Handler) listEndpoints(c *gin.Context) {
+	if _, limited := scope.Limit(c.Request.Context()); limited {
+		response.Fail(c, core.ErrForbidden) // only users who see the whole tenant decide permissions
+		return
+	}
 	list, err := h.svc.Assignable(c.Request.Context())
 	if err != nil {
 		response.Fail(c, err)
@@ -82,6 +89,10 @@ type permissions struct {
 }
 
 func (h *Handler) getPermissions(c *gin.Context) {
+	if _, limited := scope.Limit(c.Request.Context()); limited {
+		response.Fail(c, core.ErrForbidden) // only users who see the whole tenant decide permissions
+		return
+	}
 	id, ok := request.UUIDParam(c, "id")
 	if !ok {
 		return
@@ -105,6 +116,10 @@ type setPermissionsInput struct {
 }
 
 func (h *Handler) setPermissions(c *gin.Context) {
+	if _, limited := scope.Limit(c.Request.Context()); limited {
+		response.Fail(c, core.ErrForbidden) // only users who see the whole tenant decide permissions
+		return
+	}
 	id, ok := request.UUIDParam(c, "id")
 	if !ok {
 		return
@@ -173,4 +188,41 @@ func nonNil(s []string) []string {
 		return []string{}
 	}
 	return s
+}
+
+// MyPermissionsHandler serves GET /auth/permissions: what the signed-in user may call.
+type MyPermissionsHandler struct {
+	svc *Service
+	mw  []gin.HandlerFunc
+}
+
+// NewMyPermissionsHandler creates the handler. mw is the authentication and the tenant transaction, without
+// Authorize: every signed-in user may ask for their own permissions.
+func NewMyPermissionsHandler(svc *Service, mw ...gin.HandlerFunc) *MyPermissionsHandler {
+	return &MyPermissionsHandler{svc: svc, mw: mw}
+}
+
+// RegisterRoutes registers /auth/permissions under rg (normally /api/v1).
+func (h *MyPermissionsHandler) RegisterRoutes(rg *gin.RouterGroup) {
+	rg.Group("/auth", h.mw...).GET("/permissions", h.list)
+}
+
+// Document adds the endpoint to the OpenAPI document.
+func (h *MyPermissionsHandler) Document(d *openapi.Doc) {
+	d.Add(openapi.Op{Method: "GET", Path: "/api/v1/auth/permissions", Tag: "auth", Result: myPermissions{},
+		Summary: `What the signed-in user may call, as "METHOD /api/v1/path" strings (for hiding buttons; every request is still checked)`})
+}
+
+type myPermissions struct {
+	Permissions []string `json:"permissions"`
+}
+
+func (h *MyPermissionsHandler) list(c *gin.Context) {
+	claims, _ := middleware.ClaimsFrom(c)
+	list, err := h.svc.Permissions(c.Request.Context(), claims)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	response.OK(c, myPermissions{Permissions: list})
 }

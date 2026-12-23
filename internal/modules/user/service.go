@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/core"
+	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/scope"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/password"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/tenant"
 )
@@ -41,8 +42,10 @@ const (
 type Viewer struct {
 	UserID  string
 	GroupID *string // nil: no group
-	Rank    int     // rank of the viewer in the group
-	Limited bool    // true: only the users of GroupID with a rank up to Rank (and the viewer) are visible
+	// GroupIDs are all groups of the viewer: the primary one and the extra ones.
+	GroupIDs []string
+	Rank     int  // rank of the viewer in the group
+	Limited  bool // true: only the users of GroupID with a rank up to Rank (and the viewer) are visible
 
 	// ByUnit (always with Limited) means the group shows the own unit and the units below it instead of the
 	// own group. UnitID and UnitCode are the unit of the viewer; no unit means the viewer sees only themselves.
@@ -119,14 +122,29 @@ func (v Viewer) seesByUnit(u *User) bool {
 	return v.below(*u.UnitCode)
 }
 
-// mayChange tells whether a viewer whose group shows units may change (edit, delete, reset the password of) a
-// user they can see. Seeing is by unit, but changing is limited to the viewer's own group: otherwise a commander
-// could reset the password of an administrator who sits in a unit below.
+// mayChange tells whether a limited viewer may change (edit, delete, reset the password of, read the history of)
+// a user they can see. The rule is the one of a hierarchy: from above you manage everything below, never a peer
+// and never someone above.
+//   - A viewer whose group shows units manages the users of their own group in the units below their own unit,
+//     and the users of their own unit with a lower level. Otherwise a commander could reset the password of an
+//     administrator who sits in a unit below.
+//   - A viewer whose group shows its own members manages the members with a lower level.
+//
+// Everybody may change themselves (the rules for what they may change are in Update).
 func (v Viewer) mayChange(u *User) bool {
-	if !v.ByUnit || u.ID == v.UserID {
+	if !v.Limited || u.ID == v.UserID {
 		return true
 	}
-	return v.GroupID != nil && u.GroupID != nil && *u.GroupID == *v.GroupID
+	if v.ByUnit {
+		if v.GroupID == nil || u.GroupID == nil || *u.GroupID != *v.GroupID || v.UnitCode == "" || u.UnitCode == nil {
+			return false
+		}
+		if *u.UnitCode == v.UnitCode {
+			return u.GroupRank < v.Rank
+		}
+		return v.below(*u.UnitCode)
+	}
+	return u.GroupRank < v.Rank
 }
 
 // sameUnit tells whether the unit id of a request ("" meaning no unit) is the unit the user has now.
@@ -317,7 +335,14 @@ func (s *Service) ListVisible(ctx context.Context, actorID string, p core.ListPa
 			Args: []any{like, like, like, tid, like, tid, like, tid, like},
 		})
 	}
-	return s.store.List(ctx, p)
+	page, err := s.store.List(ctx, p)
+	if err != nil {
+		return page, err
+	}
+	for i := range page.Items {
+		page.Items[i].CanManage = v.mayChange(&page.Items[i])
+	}
+	return page, nil
 }
 
 // GetVisible is GetByID for the user actorID. A user they may not see is reported as not found, the same as a
@@ -334,6 +359,7 @@ func (s *Service) GetVisible(ctx context.Context, actorID, id string) (*User, er
 	if !v.sees(u) {
 		return nil, core.ErrNotFound
 	}
+	u.CanManage = v.mayChange(u)
 	return u, nil
 }
 
@@ -355,17 +381,15 @@ func (s *Service) requireVisible(ctx context.Context, v Viewer, id string) error
 	return nil
 }
 
-// CanImport is an error for a user whose group limits the user list: an import creates users in any group
-// and any unit.
+// CanImport is an error for a user whose group shows only its own members: an import is for the users who sit
+// above others, the ones who see units. Such a user imports into their own group and the units from their own
+// unit down (ImportAs); a user who sees the whole tenant imports anywhere.
 func (s *Service) CanImport(ctx context.Context, actorID string) error {
 	v, err := s.store.ViewerOf(ctx, actorID)
 	if err != nil {
 		return err
 	}
-	if v.ByUnit {
-		return ErrOutsideUnit
-	}
-	if v.Limited {
+	if v.Limited && !v.ByUnit {
 		return ErrOutsideGroup
 	}
 	return nil
@@ -738,4 +762,20 @@ func (s *Service) hashNew(plain string) (string, error) {
 		return "", fmt.Errorf("user: hash password: %w", err)
 	}
 	return hash, nil
+}
+
+// ScopeOf describes the user actorID for the modules of the structure (groups, units, positions): which level
+// and groups they have and where they sit in the unit tree. It is the resolver of scope.Middleware.
+func (s *Service) ScopeOf(ctx context.Context, actorID string) (scope.Viewer, error) {
+	v, err := s.store.ViewerOf(ctx, actorID)
+	if err != nil {
+		return scope.Viewer{}, err
+	}
+	return scope.Viewer{
+		UserID:   v.UserID,
+		Limited:  v.Limited,
+		Rank:     v.Rank,
+		GroupIDs: v.GroupIDs,
+		UnitCode: v.UnitCode,
+	}, nil
 }
