@@ -197,6 +197,7 @@ func TestService_StoreErrorsPass(t *testing.T) {
 }
 
 func strp(s string) *string { return &s }
+func intp(n int) *int       { return &n }
 
 func TestService_ListVisible(t *testing.T) {
 	tests := []struct {
@@ -586,6 +587,11 @@ func TestService_Units(t *testing.T) {
 		if _, err := s.CreateAs(ctx, "jabar", high); !errors.Is(err, ErrAboveRank) {
 			t.Errorf("rank above own in the own unit: %v", err)
 		}
+		peer := in
+		peer.GroupRank = intp(5)
+		if _, err := s.CreateAs(ctx, "jabar", peer); !errors.Is(err, ErrAboveRank) {
+			t.Errorf("a peer in the own unit cannot be managed, so it is refused: %v", err)
+		}
 		high.UnitID = strp("u12345")
 		if _, err := s.CreateAs(ctx, "jabar", high); err != nil {
 			t.Errorf("rank in a unit below is free: %v", err)
@@ -830,12 +836,12 @@ func TestService_DefaultRank(t *testing.T) {
 			t.Errorf("err = %v, created = %+v, want rank 0", err, st.created)
 		}
 	})
-	t.Run("a creator cannot give more than their own rank: the default is lowered, a rank that is sent is refused", func(t *testing.T) {
+	t.Run("a creator cannot give more than their own rank: neither the default of the group nor a rank that is sent", func(t *testing.T) {
 		s, st, _ := newSvc()
 		st.viewer = Viewer{UserID: "me", GroupID: g, Rank: 10, Limited: true}
 		st.defaults = map[string]int{"g1": 30}
-		if _, err := s.CreateAs(ctx, "me", in(nil)); err != nil || st.created.GroupRank != 10 {
-			t.Errorf("default: err = %v, created = %+v, want rank 10", err, st.created)
+		if _, err := s.CreateAs(ctx, "me", in(nil)); !errors.Is(err, ErrAboveRank) || st.created != nil {
+			t.Errorf("default: err = %v, created = %+v, want ErrAboveRank and nobody created", err, st.created)
 		}
 		if _, err := s.CreateAs(ctx, "me", in(&thirty)); !errors.Is(err, ErrAboveRank) {
 			t.Errorf("sent: err = %v, want ErrAboveRank", err)
@@ -873,12 +879,15 @@ func TestService_PositionLevel(t *testing.T) {
 			t.Errorf("err = %v, created = %v, want ErrInvalidInput and nothing created", err, st.created)
 		}
 	})
-	t.Run("a creator who cannot give that much gets their own level", func(t *testing.T) {
+	t.Run("a creator cannot give the level of a position above their own", func(t *testing.T) {
 		s, st, _ := newSvc()
 		st.positions = positions
 		st.viewer = Viewer{UserID: "me", GroupID: g, Rank: 20, Limited: true}
-		if _, err := s.CreateAs(ctx, "me", create(boss, nil)); err != nil || st.created.GroupRank != 20 {
-			t.Errorf("err = %v, created = %+v, want level 20", err, st.created)
+		if _, err := s.CreateAs(ctx, "me", create(boss, nil)); !errors.Is(err, ErrAboveRank) || st.created != nil {
+			t.Errorf("err = %v, created = %+v, want ErrAboveRank and nobody created", err, st.created)
+		}
+		if _, err := s.CreateAs(ctx, "me", create(staff, nil)); err != nil || st.created.GroupRank != 10 {
+			t.Errorf("a position below: err = %v, created = %+v, want level 10", err, st.created)
 		}
 	})
 	t.Run("another position on update sets the level; the same position leaves it; a level that is sent wins", func(t *testing.T) {

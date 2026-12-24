@@ -18,6 +18,19 @@ knows what the numbers mean. With positions the ladder is written down once, wit
 - Nobody can give a level above their own.
 - An administrator (a group that sees the whole tenant) is not limited by levels.
 
+## Three numbers called level
+
+| Where | Name | What it is for |
+|---|---|---|
+| Position | `level` | The level of a job (Kapolsek 50, Wakil Kapolsek 40). **When a user gets a position, the user gets this level.** |
+| Group | `default_rank` | The level a new member gets when no position is chosen, and the place of the group in the ladder: a commander manages only the groups whose `default_rank` is **below** their own level. |
+| User | `group_rank` | The level this person has now. It is copied when the user is created or gets another position; it can be set by hand as an exception. Everything (who sees whom, who edits whom) is decided with this number. |
+
+Keep them in step: the group of the deputies, the position "Wakil Kapolsek" and its people should all have the same
+level, below the level of the head. A new user whose level (from the position, the group or a typed value) is not
+below the level of whoever adds them is **refused**, never silently lowered: a deputy with the level of the chief
+would be a peer, and a peer can only be viewed, not managed.
+
 ## Choosing the levels
 
 Leave gaps. Use steps of 10 (Staf 10, Supervisor 30, Manajer 50, Direktur 100), so a new job can be added between two others
