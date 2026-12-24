@@ -113,27 +113,24 @@ func demoPlan(code string) []demoTenant {
 			Code: code + "-mabes", Name: "Demo Organisation",
 			Groups: []demoGroup{
 				{Name: "admin", Description: "Full access, including the units", Visibility: group.VisibilityTenant, All: true},
-				{Name: "komando", Description: "Sees the own unit and every unit below, never above or beside", Visibility: group.VisibilityUnit, DefaultRank: 50,
-					Endpoints: []string{"GET " + routeUsers, "GET " + routeUserByID, "POST " + routeUsers, "PATCH " + routeUserByID,
-						// deleting stays inside what the commander sees and manages (the own group, the own unit and below)
-						"DELETE " + routeUserByID,
-						// the groups below the own level: read, add, change, delete and import (their permissions stay with the
-						// administrator); the lists also feed the pickers of the user form
-						"GET " + routeGroups, "POST " + routeGroups, "PATCH " + routeGroupByID, "DELETE " + routeGroupByID,
-						"GET " + routeGroupsTemplate, "POST " + routeGroupsImport, "GET " + routePositions,
-						// the commanders build their own tree of units and bulk-import their people
-						"GET " + routeUnits, "GET " + routeUnitByID, "POST " + routeUnits, "PATCH " + routeUnitByID, "DELETE " + routeUnitByID,
-						"POST " + routeImport, "GET " + routeImportTemplate,
-						// units and positions: the lists are limited to the own branch and the own level, and the screens
-						// import below the own unit and the own level only
-						"GET " + routeUnitsTemplate, "POST " + routeUnitsImport, "GET " + routePositionsTemplate, "POST " + routePositionsImport,
-						"POST " + routePositions, "PATCH " + routePositionByID, "DELETE " + routePositionByID, "GET " + routePositionByID,
-						// the history of moves and the picture of the users they manage
-						"GET " + routeTransfers, "PUT " + routeAvatar, "DELETE " + routeAvatar}},
-				{Name: "kapolsek", Description: "Commands a lowest unit: sees and manages the members below, adds nothing to the structure", Visibility: group.VisibilityUnit, DefaultRank: 40,
-					Endpoints: []string{"GET " + routeUsers, "GET " + routeUserByID, "PATCH " + routeUserByID, "DELETE " + routeUserByID,
+				// The ladder of the groups, highest first. A commander manages only the groups below the own level, so a
+				// deputy always sits one step under the head of the same unit.
+				{Name: "komando", Description: "Mabes: sees the own unit and every unit below, never above or beside", Visibility: group.VisibilityUnit, DefaultRank: 100,
+					Endpoints: commanderEndpoints()},
+				{Name: "kapolda", Description: "Head of a Polda: commands the Polda and every unit below", Visibility: group.VisibilityUnit, DefaultRank: 90,
+					Endpoints: commanderEndpoints()},
+				{Name: "wakapolda", Description: "Deputy of a Polda: reads and edits the people below, is managed by the Kapolda", Visibility: group.VisibilityUnit, DefaultRank: 80,
+					Endpoints: deputyEndpoints()},
+				{Name: "kapolres", Description: "Head of a Polres: commands the Polres and its Polsek", Visibility: group.VisibilityUnit, DefaultRank: 70,
+					Endpoints: commanderEndpoints()},
+				{Name: "wakapolres", Description: "Deputy of a Polres: reads and edits the people below, is managed by the Kapolres", Visibility: group.VisibilityUnit, DefaultRank: 60,
+					Endpoints: deputyEndpoints()},
+				{Name: "kapolsek", Description: "Commands a lowest unit: adds and manages the members below, changes nothing of the structure", Visibility: group.VisibilityUnit, DefaultRank: 50,
+					Endpoints: []string{"GET " + routeUsers, "GET " + routeUserByID, "POST " + routeUsers, "PATCH " + routeUserByID, "DELETE " + routeUserByID,
 						"GET " + routeGroups, "GET " + routeUnits, "GET " + routeUnitByID, "GET " + routePositions, "GET " + routePositionByID,
 						"GET " + routeTransfers, "PUT " + routeAvatar, "DELETE " + routeAvatar}},
+				{Name: "wakapolsek", Description: "Deputy of a Polsek: reads the own branch and edits the members below, is managed by the Kapolsek", Visibility: group.VisibilityUnit, DefaultRank: 40,
+					Endpoints: deputyEndpoints()},
 				{Name: "anggota", Description: "A member: reads the users, units and positions of the own branch and cannot change anything", Visibility: group.VisibilityUnit, DefaultRank: 10,
 					Endpoints: []string{"GET " + routeUsers, "GET " + routeUserByID, "GET " + routeGroups, "GET " + routeUnits, "GET " + routeUnitByID,
 						"GET " + routePositions, "GET " + routePositionByID, "PUT " + routeAvatar}},
@@ -150,24 +147,67 @@ func demoPlan(code string) []demoTenant {
 			},
 			Users: []demoUser{
 				{"orgadmin", "Org Admin", "admin", 0, ""},
-				{"mabes", "Kapolri (Mabes)", "komando", 50, "1"},
-				{"poldajabar", "Kapolda Jabar", "komando", 50, "123"},
-				{"poldajateng", "Kapolda Jateng", "komando", 50, "124"},
-				{"polresbandung", "Kapolres Bandung", "komando", 50, "12345"},
-				{"polrestabes", "Kapolrestabes Semarang", "komando", 50, "12456"},
+				{"mabes", "Kapolri (Mabes)", "komando", 100, "1"},
+				{"poldajabar", "Kapolda Jabar", "kapolda", 90, "123"},
+				{"wakapoldajabar", "Wakapolda Jabar", "wakapolda", 80, "123"},
+				{"poldajateng", "Kapolda Jateng", "kapolda", 90, "124"},
+				{"wakapoldajateng", "Wakapolda Jateng", "wakapolda", 80, "124"},
+				{"polresbandung", "Kapolres Bandung", "kapolres", 70, "12345"},
+				{"wakapolresbandung", "Wakapolres Bandung", "wakapolres", 60, "12345"},
+				{"polrestabes", "Kapolrestabes Semarang", "kapolres", 70, "12456"},
+				{"wakapolrestabes", "Wakapolrestabes Semarang", "wakapolres", 60, "12456"},
 				{"polsekcibiru", "Kapolsek Cibiru", "kapolsek", 50, "1234567"},
+				{"wakapolsekcibiru", "Wakapolsek Cibiru", "wakapolsek", 40, "1234567"},
 				{"anggotacibiru", "Anggota Polsek Cibiru (A)", "anggota", 10, "1234567"},
 				{"anggotacibiru2", "Anggota Polsek Cibiru (B)", "anggota", 10, "1234567"},
 				{"polsekbuahbatu", "Kapolsek Buahbatu", "kapolsek", 50, "1234568"},
+				{"wakapolsekbuahbatu", "Wakapolsek Buahbatu", "wakapolsek", 40, "1234568"},
 				{"anggotabuahbatu", "Anggota Polsek Buahbatu", "anggota", 10, "1234568"},
 				{"polsekbanyumanik", "Kapolsek Banyumanik", "kapolsek", 50, "1245678"},
+				{"wakapolsekbanyumanik", "Wakapolsek Banyumanik", "wakapolsek", 40, "1245678"},
 			},
+			// The level of a position equals the level of its group and of its holders: the three numbers agree.
 			Positions: []demoPosition{
-				{"Komandan", 50, "Commands a unit: sees and manages the own unit and every unit below", []string{"mabes", "poldajabar", "poldajateng", "polresbandung", "polrestabes", "polsekcibiru", "polsekbuahbatu", "polsekbanyumanik"}},
+				{"Kapolri", 100, "Head of the organisation: commands every unit", []string{"mabes"}},
+				{"Kapolda", 90, "Head of a Polda", []string{"poldajabar", "poldajateng"}},
+				{"Wakapolda", 80, "Deputy of a Polda, below the Kapolda", []string{"wakapoldajabar", "wakapoldajateng"}},
+				{"Kapolres", 70, "Head of a Polres", []string{"polresbandung", "polrestabes"}},
+				{"Wakapolres", 60, "Deputy of a Polres, below the Kapolres", []string{"wakapolresbandung", "wakapolrestabes"}},
+				{"Kapolsek", 50, "Head of a Polsek", []string{"polsekcibiru", "polsekbuahbatu", "polsekbanyumanik"}},
+				{"Wakapolsek", 40, "Deputy of a Polsek, below the Kapolsek", []string{"wakapolsekcibiru", "wakapolsekbuahbatu", "wakapolsekbanyumanik"}},
 				{"Anggota", 10, "Member of a unit: reads only, sees the own branch of the tree", []string{"anggotacibiru", "anggotacibiru2", "anggotabuahbatu"}},
 			},
 		},
 	}
+}
+
+// commanderEndpoints are the grants of a head of units (Mabes, Polda, Polres): the screens of users, groups below,
+// units and positions, without the permissions of the groups (the job of the administrator).
+func commanderEndpoints() []string {
+	return []string{"GET " + routeUsers, "GET " + routeUserByID, "POST " + routeUsers, "PATCH " + routeUserByID,
+		// deleting stays inside what the commander sees and manages (the own group, the own unit and below)
+		"DELETE " + routeUserByID,
+		// the groups below the own level: read, add, change, delete and import (their permissions stay with the
+		// administrator); the lists also feed the pickers of the user form
+		"GET " + routeGroups, "POST " + routeGroups, "PATCH " + routeGroupByID, "DELETE " + routeGroupByID,
+		"GET " + routeGroupsTemplate, "POST " + routeGroupsImport, "GET " + routePositions,
+		// the commanders build their own tree of units and bulk-import their people
+		"GET " + routeUnits, "GET " + routeUnitByID, "POST " + routeUnits, "PATCH " + routeUnitByID, "DELETE " + routeUnitByID,
+		"POST " + routeImport, "GET " + routeImportTemplate,
+		// units and positions: the lists are limited to the own branch and the own level, and the screens
+		// import below the own unit and the own level only
+		"GET " + routeUnitsTemplate, "POST " + routeUnitsImport, "GET " + routePositionsTemplate, "POST " + routePositionsImport,
+		"POST " + routePositions, "PATCH " + routePositionByID, "DELETE " + routePositionByID, "GET " + routePositionByID,
+		// the history of moves and the picture of the users they manage
+		"GET " + routeTransfers, "PUT " + routeAvatar, "DELETE " + routeAvatar}
+}
+
+// deputyEndpoints are the grants of a deputy: reads the own branch and edits the people below; adds and deletes
+// nothing. The head of the unit decides more by granting more to this group in Groups → Permissions.
+func deputyEndpoints() []string {
+	return []string{"GET " + routeUsers, "GET " + routeUserByID, "PATCH " + routeUserByID,
+		"GET " + routeGroups, "GET " + routeUnits, "GET " + routeUnitByID, "GET " + routePositions, "GET " + routePositionByID,
+		"GET " + routeTransfers, "PUT " + routeAvatar}
 }
 
 // SeedDemo creates the demo data of demoPlan, all users with the same password. It can run again: what exists
