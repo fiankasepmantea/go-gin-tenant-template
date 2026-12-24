@@ -1,6 +1,7 @@
 package operator
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -24,7 +25,7 @@ func newRouter(t *testing.T, key string, lim *ratelimit.Limiter) *gin.Engine {
 }
 
 func call(r http.Handler, auth, path string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(http.MethodGet, path, nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, path, nil)
 	if auth != "" {
 		req.Header.Set("Authorization", auth)
 	}
