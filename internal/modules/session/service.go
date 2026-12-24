@@ -29,6 +29,9 @@ var (
 	// ErrInvalidCredentials is returned for every failed login. It deliberately does not say whether the tenant,
 	// the username or the password was wrong, or whether the tenant is suspended or the user inactive.
 	ErrInvalidCredentials = errors.New("session: invalid credentials")
+	// ErrTenantSuspended is returned only when the username and password are right but the tenant is suspended or its
+	// contract ended: whoever has no valid account learns nothing about the tenant.
+	ErrTenantSuspended = errors.New("session: tenant suspended")
 	// ErrInvalidRefreshToken is returned when a refresh token is unknown, expired, revoked or malformed.
 	ErrInvalidRefreshToken = errors.New("session: invalid refresh token")
 )
@@ -162,7 +165,7 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (*Tokens, error) {
 // so a missing tenant code can never be mistaken for a platform login.
 func (s *Service) LoginPlatform(ctx context.Context, in LoginInput) (*Tokens, error) {
 	return s.limited(ctx, "platform", in, func(ctx context.Context, in LoginInput) (*Tokens, error) {
-		return s.login(ctx, auth.LevelPlatform, "", in)
+		return s.login(ctx, auth.LevelPlatform, "", in, false)
 	})
 }
 
@@ -218,16 +221,18 @@ func (s *Service) loginTenant(ctx context.Context, in LoginInput) (*Tokens, erro
 		return nil, ErrInvalidCredentials
 	case err != nil:
 		return nil, fmt.Errorf("session: find tenant: %w", err)
-	case t.Status != tenant.StatusActive:
-		s.d.Log.Info("login rejected: tenant is not active", "tenant_id", t.ID, "status", t.Status)
-		s.d.Hasher.Dummy(in.Password)
-		return nil, ErrInvalidCredentials
 	}
 
-	return s.login(tenantctx.WithID(ctx, t.ID), auth.LevelTenant, t.ID, in)
+	blocked := !t.Usable(s.d.Now())
+	if blocked {
+		s.d.Log.Info("login blocked: tenant is not usable", "tenant_id", t.ID, "status", t.Status)
+	}
+	return s.login(tenantctx.WithID(ctx, t.ID), auth.LevelTenant, t.ID, in, blocked)
 }
 
-func (s *Service) login(ctx context.Context, level, tenantID string, in LoginInput) (*Tokens, error) {
+// login checks the credentials and issues the tokens. With blocked (a suspended tenant) the credentials are still
+// checked, and only a correct pair is told why it cannot sign in: no token is issued.
+func (s *Service) login(ctx context.Context, level, tenantID string, in LoginInput, blocked bool) (*Tokens, error) {
 	var (
 		out        *Tokens
 		rehashUser *user.User
@@ -251,6 +256,9 @@ func (s *Service) login(ctx context.Context, level, tenantID string, in LoginInp
 		}
 		if !ok || !u.IsActive {
 			return ErrInvalidCredentials
+		}
+		if blocked {
+			return ErrTenantSuspended
 		}
 
 		if out, err = s.issue(ctx, u, tenantID, in.UserAgent, in.IP); err != nil {

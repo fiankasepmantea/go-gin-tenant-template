@@ -14,6 +14,7 @@ import (
 
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/app"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/config"
+	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/operator"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/tenant"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/database"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/password"
@@ -141,6 +142,8 @@ func newTenantCmd() *cobra.Command {
 		_ = c.MarkFlagRequired("code")
 		cmd.AddCommand(c)
 	}
+
+	cmd.AddCommand(newContractCmd(), newDueCmd(), newEnforceCmd())
 
 	var exCode, exOut string
 	export := &cobra.Command{
@@ -640,4 +643,130 @@ func newAdminCmd() *cobra.Command {
 
 	cmd.AddCommand(create)
 	return cmd
+}
+
+func newContractCmd() *cobra.Command {
+	var code, starts, ends, note string
+	var amount int64
+	var grace int
+	c := &cobra.Command{
+		Use:   "contract",
+		Short: "Set the contract of a tenant: period, grace days, amount and a note",
+		Long: "Only the flags you pass are changed. Dates are YYYY-MM-DD; pass an empty value (--ends \"\") to clear one.\n" +
+			"When the end date plus the grace days has passed, `tenantctl tenant enforce` suspends the tenant and its\n" +
+			"users see \"subscription ended\" at login. Paying again: set the new end date, then `tenant resume`.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			in := operator.ContractInput{}
+			f := cmd.Flags()
+			if f.Changed("amount") {
+				in.Amount = &amount
+			}
+			if f.Changed("starts") {
+				in.StartsOn = &starts
+			}
+			if f.Changed("ends") {
+				in.EndsOn = &ends
+			}
+			if f.Changed("grace") {
+				in.GraceDays = &grace
+			}
+			if f.Changed("note") {
+				in.Note = &note
+			}
+			p, closeFn, err := openProvisioner()
+			if err != nil {
+				return err
+			}
+			defer closeFn()
+			v, err := p.Operator().SetContract(context.Background(), code, in)
+			if err != nil {
+				return err
+			}
+			printViews(cmd.OutOrStdout(), []operator.View{*v})
+			return nil
+		},
+	}
+	c.Flags().StringVar(&code, "code", "", "tenant code (required)")
+	c.Flags().StringVar(&starts, "starts", "", "first day of the contract (YYYY-MM-DD)")
+	c.Flags().StringVar(&ends, "ends", "", "last day of the contract (YYYY-MM-DD)")
+	c.Flags().IntVar(&grace, "grace", 7, "days after the end date before the tenant is suspended")
+	c.Flags().Int64Var(&amount, "amount", 0, "contract amount in rupiah")
+	c.Flags().StringVar(&note, "note", "", "free note, e.g. invoice number")
+	_ = c.MarkFlagRequired("code")
+	return c
+}
+
+func newDueCmd() *cobra.Command {
+	var within int
+	c := &cobra.Command{
+		Use:   "due",
+		Short: "List active tenants whose contract ends soon or already ended",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			p, closeFn, err := openProvisioner()
+			if err != nil {
+				return err
+			}
+			defer closeFn()
+			vs, err := p.Operator().Due(context.Background(), within)
+			if err != nil {
+				return err
+			}
+			if len(vs) == 0 {
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "no tenant is due within %d days\n", within)
+				return nil
+			}
+			printViews(cmd.OutOrStdout(), vs)
+			return nil
+		},
+	}
+	c.Flags().IntVar(&within, "within", 30, "list tenants whose contract ends within this many days")
+	return c
+}
+
+func newEnforceCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "enforce",
+		Short: "Suspend every tenant whose contract and grace days have run out",
+		Long: "Safe to run again and again (run it daily from cron). The server also does this every hour unless\n" +
+			"CONTRACT_ENFORCE_INTERVAL=0.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			p, closeFn, err := openProvisioner()
+			if err != nil {
+				return err
+			}
+			defer closeFn()
+			done, err := p.Operator().Enforce(context.Background())
+			for _, code := range done {
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "suspended: %s\n", code)
+			}
+			if len(done) == 0 && err == nil {
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "nothing to suspend")
+			}
+			return err
+		},
+	}
+}
+
+func printViews(w io.Writer, vs []operator.View) {
+	_, _ = fmt.Fprintf(w, "%-16s %-10s %-12s %-12s %-6s %-9s %s\n", "CODE", "STATUS", "STARTS", "ENDS", "GRACE", "DAYS LEFT", "AMOUNT")
+	for _, v := range vs {
+		days, amt := "-", "-"
+		if v.DaysLeft != nil {
+			days = fmt.Sprint(*v.DaysLeft)
+		}
+		if v.ContractAmount != nil {
+			amt = fmt.Sprint(*v.ContractAmount)
+		}
+		_, _ = fmt.Fprintf(w, "%-16s %-10s %-12s %-12s %-6d %-9s %s\n", v.Code, v.Status, dash(v.ContractStarts), dash(v.ContractEnds), v.GraceDays, days, amt)
+	}
+}
+
+func dash(s *string) string {
+	if s == nil {
+		return "-"
+	}
+	return *s
 }

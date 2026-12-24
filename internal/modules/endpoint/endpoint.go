@@ -29,9 +29,11 @@ const APIPrefix = "/api/v1/"
 
 // skipPrefixes are routes that RBAC never decides: they are public or run their own authentication.
 //
+// /api/v1/operator/ is the platform API of the operator, guarded by its own key, not by groups.
+//
 // /api/v1/public/ holds the routes that anybody may call without a token (an app that asks for the latest
 // version before login). They never run the Authorize middleware, so there is nothing to synchronize.
-var skipPrefixes = []string{APIPrefix + "auth/", APIPrefix + "public/"}
+var skipPrefixes = []string{APIPrefix + "auth/", APIPrefix + "public/", APIPrefix + "operator/"}
 
 // overrides are the endpoints whose scope or is_public differs from the default (tenant, not public).
 // Add an entry here when a route must be public to every authenticated user, or reserved for platform admins:

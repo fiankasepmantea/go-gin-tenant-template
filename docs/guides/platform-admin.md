@@ -123,6 +123,37 @@ Downloads use `Content-Type: application/vnd.android.package-archive` and `ETag`
 - **Client offboarding**: use the `tenantctl` commands tenant suspend (stops access, data is kept), tenant export (a zip of the data and files for the client), and, after the retention period in the contract, tenant delete with --confirm repeating the tenant code (permanent, only for a suspended tenant). A dedicated database is not dropped and backups must be cleaned up separately. Details: docs/offboarding.md.
 - **Leaked credentials**: change the password of the affected account (sessions end); if `PASETO_KEY` leaked, follow the rotation steps in the Operator Runbook.
 
+## 5a. Contracts, due dates and automatic suspension
+
+Each tenant has a contract: start and end date, grace days (default 7), amount in rupiah and a note. The end date plus
+the grace days is the last day the tenant works. After that day:
+
+- login answers `403 tenant_suspended` ("subscription ended, contact your administrator") when the username and password
+  are right (wrong credentials still get the usual `401`, so the state of a tenant is not revealed to strangers);
+- `tenantctl tenant enforce` (cron, daily) or the server itself (every `CONTRACT_ENFORCE_INTERVAL`, default `1h`, `0`
+  turns it off) suspends the tenant and revokes all refresh tokens; the reason `contract ended` and the time are stored.
+
+```bash
+tenantctl tenant contract --code acme --starts 2026-01-01 --ends 2026-12-31 --grace 7 --amount 1500000000 --note "invoice 2026-001"
+tenantctl tenant due --within 30      # who to call: ends within 30 days, or already ended
+tenantctl tenant enforce              # suspend everything that ran out (safe to repeat)
+tenantctl tenant contract --code acme --ends 2027-12-31   # paid again: new end date ...
+tenantctl tenant resume --code acme                       # ... then resume (the clock never resumes by itself)
+```
+
+A tenant without an end date never expires. A tenant suspended by hand (`tenant suspend`) stays suspended whatever its
+contract says.
+
+**Operator console.** The same actions exist as an API under `/api/v1/operator/*` (list, due, set contract, suspend,
+resume, enforce) and as the `/operator` pages of the web console. They use one secret key, not a user account:
+
+```bash
+KEY=$(openssl rand -hex 32); printf '%s' "$KEY" | sha256sum | cut -d' ' -f1   # put the hash in OPERATOR_KEY_SHA256, keep KEY in a password manager
+```
+
+Only the SHA-256 is configured (`OPERATOR_KEY_SHA256`); without it the API does not exist. Wrong keys are counted per
+address (10 per 15 minutes) and then refused with `429`. Rotate the key by generating a new one and changing the hash.
+
 ## 6. Troubleshooting
 
 | Symptom | Cause | Action |

@@ -270,7 +270,7 @@ func TestLogin_FailuresAreIndistinguishable(t *testing.T) {
 		{"unknown tenant", LoginInput{TenantCode: "nope", Username: "alice", Password: alicePassword}},
 		{"malformed tenant code", LoginInput{TenantCode: "A B", Username: "alice", Password: alicePassword}},
 		{"empty tenant code", LoginInput{TenantCode: "", Username: "alice", Password: alicePassword}},
-		{"suspended tenant", LoginInput{TenantCode: "tokob", Username: "alice", Password: alicePassword}},
+		{"suspended tenant, wrong password", LoginInput{TenantCode: "tokob", Username: "alice", Password: "wrong"}},
 		{"inactive user with right password", LoginInput{TenantCode: "tokoa", Username: "inactive", Password: alicePassword}},
 		{"user of another tenant", LoginInput{TenantCode: "tokob", Username: "alice", Password: alicePassword}},
 		{"platform admin through the tenant endpoint", LoginInput{TenantCode: "tokoa", Username: "root", Password: adminPassword}},
@@ -286,6 +286,35 @@ func TestLogin_FailuresAreIndistinguishable(t *testing.T) {
 	}
 	if len(f.tokens.rows) != 0 {
 		t.Errorf("failed logins must not create sessions, got %d", len(f.tokens.rows))
+	}
+}
+
+// A tenant that is suspended or whose contract ended: only a correct username and password learns why.
+func TestLogin_SuspendedTenantIsToldOnlyToTheRightCredentials(t *testing.T) {
+	end := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name  string
+		setup func(f *fixture)
+	}{
+		{"suspended by hand", func(f *fixture) { f.tenantA.Status = tenant.StatusSuspended }},
+		{"contract ended", func(f *fixture) { f.tenantA.ContractEndsOn, f.tenantA.GraceDays = &end, 3 }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.now = time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+			tc.setup(f)
+			tok, err := f.svc.Login(context.Background(), LoginInput{TenantCode: "tokoa", Username: "alice", Password: alicePassword})
+			if !errors.Is(err, ErrTenantSuspended) || tok != nil {
+				t.Errorf("right credentials: tok=%v err=%v, want ErrTenantSuspended", tok, err)
+			}
+			_, err = f.svc.Login(context.Background(), LoginInput{TenantCode: "tokoa", Username: "alice", Password: "wrong"})
+			if !errors.Is(err, ErrInvalidCredentials) {
+				t.Errorf("wrong password: %v, want ErrInvalidCredentials", err)
+			}
+			if len(f.tokens.rows) != 0 {
+				t.Errorf("no session may be created, got %d", len(f.tokens.rows))
+			}
+		})
 	}
 }
 

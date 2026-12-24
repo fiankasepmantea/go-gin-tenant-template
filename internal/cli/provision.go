@@ -15,6 +15,7 @@ import (
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/core"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/endpoint"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/group"
+	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/operator"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/position"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/rbac"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/tenant"
@@ -198,31 +199,22 @@ func (p *Provisioner) SetTenantStatus(ctx context.Context, tenantCode, status st
 	if status != tenant.StatusActive && status != tenant.StatusSuspended {
 		return fmt.Errorf("unknown tenant status %q", status)
 	}
-	code, ok := tenantctx.NormalizeCode(tenantCode)
-	if !ok {
-		return errors.New("invalid tenant code")
+	svc := p.Operator()
+	var err error
+	if status == tenant.StatusSuspended {
+		err = svc.Suspend(ctx, tenantCode, operator.ReasonManual)
+	} else {
+		err = svc.Resume(ctx, tenantCode)
 	}
-	t, err := p.tenants.FindByCode(ctx, code)
 	if errors.Is(err, core.ErrNotFound) {
-		return fmt.Errorf("tenant %q does not exist", code)
+		return fmt.Errorf("tenant %q does not exist", tenantCode)
 	}
-	if err != nil {
-		return err
-	}
-	if err := database.From(ctx, p.db).Model(&tenant.Tenant{}).Where("tenant_id = ?", t.ID).Update("status", status).Error; err != nil {
-		return err
-	}
-	// The data side: the copy of the tenant row in a dedicated database (the same row when shared) and the sessions.
-	return p.tx(tenantctx.WithID(ctx, t.ID), auth.LevelTenant, func(ctx context.Context) error {
-		db := database.From(ctx, p.db)
-		if err := db.Model(&tenant.Tenant{}).Where("tenant_id = ?", t.ID).Update("status", status).Error; err != nil {
-			return err
-		}
-		if status == tenant.StatusSuspended {
-			return db.Exec("UPDATE user_tokens SET revoked_at = now() WHERE revoked_at IS NULL").Error
-		}
-		return nil
-	})
+	return err
+}
+
+// Operator returns the service that manages contracts and the status of tenants.
+func (p *Provisioner) Operator() *operator.Service {
+	return operator.NewService(p.db, p.tx, nil, nil)
 }
 
 // CreateTenantUser creates an active user inside the tenant with the given code.

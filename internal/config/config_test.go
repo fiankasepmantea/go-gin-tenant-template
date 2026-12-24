@@ -48,6 +48,9 @@ func TestFromEnv_Invalid(t *testing.T) {
 		wantErr string
 	}{
 		{"empty key", map[string]string{"PASETO_KEY": ""}, "PASETO_KEY"},
+		{"operator hash too short", map[string]string{"OPERATOR_KEY_SHA256": "abc"}, "OPERATOR_KEY_SHA256"},
+		{"operator hash not hex", map[string]string{"OPERATOR_KEY_SHA256": strings.Repeat("z", 64)}, "OPERATOR_KEY_SHA256"},
+		{"negative enforce interval", map[string]string{"CONTRACT_ENFORCE_INTERVAL": "-1h"}, "CONTRACT_ENFORCE_INTERVAL"},
 		{"key too short", map[string]string{"PASETO_KEY": "abcd"}, "PASETO_KEY"},
 		{"key is not hex", map[string]string{"PASETO_KEY": strings.Repeat("z", 64)}, "PASETO_KEY"},
 		{"db port is not a number", map[string]string{"DB_PORT": "abc"}, "DB_PORT"},
@@ -396,5 +399,25 @@ func TestTrustedProxies(t *testing.T) {
 	cfg, err = fromEnv()
 	if err != nil || strings.Join(cfg.Proxy.Trusted, "|") != "10.0.0.0/8|192.168.1.5|fd00::/8" {
 		t.Fatalf("list: %v %v", err, cfg.Proxy.Trusted)
+	}
+}
+
+func TestOperatorConfig(t *testing.T) {
+	setValidEnv(t)
+	cfg, err := fromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Operator.KeySHA256 != "" || cfg.Operator.EnforceInterval != time.Hour {
+		t.Errorf("defaults = %+v", cfg.Operator)
+	}
+	t.Setenv("OPERATOR_KEY_SHA256", strings.ToUpper(strings.Repeat("ab", 32)))
+	t.Setenv("CONTRACT_ENFORCE_INTERVAL", "0")
+	cfg, err = fromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Operator.KeySHA256 != strings.Repeat("ab", 32) || cfg.Operator.EnforceInterval != 0 {
+		t.Errorf("set = %+v", cfg.Operator)
 	}
 }

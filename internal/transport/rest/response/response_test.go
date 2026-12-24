@@ -19,7 +19,7 @@ func init() { gin.SetMode(gin.TestMode) }
 
 var allCodes = []Code{
 	CodeInvalidRequest, CodeUnauthorized, CodeInvalidCredentials, CodeInvalidRefreshToken, CodeTokenExpired,
-	CodeForbidden, CodeNotFound, CodeMethodNotAllowed, CodeConflict, CodePayloadTooLarge, CodeValidationFailed,
+	CodeForbidden, CodeTenantSuspended, CodeNotFound, CodeMethodNotAllowed, CodeConflict, CodePayloadTooLarge, CodeValidationFailed,
 	CodeRateLimited, CodeInternal, CodeUnavailable,
 }
 

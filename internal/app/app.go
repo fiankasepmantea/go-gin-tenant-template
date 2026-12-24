@@ -17,6 +17,7 @@ import (
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/endpoint"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/file"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/group"
+	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/operator"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/position"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/rbac"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/scope"
@@ -27,6 +28,7 @@ import (
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/auth"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/database"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/password"
+	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/ratelimit"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/storage"
 	tenantctx "github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/tenant"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/transport/rest"
@@ -48,6 +50,11 @@ type Deps struct {
 	Storage   storage.Store    // content of uploaded files (nil: only listing routes)
 	MaxUpload int64            // largest upload in bytes (0: file.DefaultMaxBytes)
 	MaxAPK    int64            // largest app package in bytes (0: appversion.DefaultMaxPackageBytes)
+
+	// Operator is the platform API (/operator/*). It is registered only when both are set.
+	Operator        *operator.Service
+	OperatorKeyHash string // hex SHA-256 of the operator key
+	OperatorLimiter *ratelimit.Limiter
 }
 
 // Modules creates every module of the API. Routes of tenant data share one middleware chain, in this order:
@@ -76,7 +83,7 @@ func Modules(d Deps) []rest.Module {
 	units := unit.NewService(unit.NewRepository(d.DB))
 	positions := position.NewService(position.NewRepository(d.DB))
 
-	return []rest.Module{
+	mods := []rest.Module{
 		auth,
 		group.NewHandler(groups, scoped...),
 		users,
@@ -91,6 +98,14 @@ func Modules(d Deps) []rest.Module {
 		appversion.NewHandler(appversion.NewService(appversion.NewRepository(d.DB), d.Storage, appversion.Options{MaxPackageBytes: d.MaxAPK, Log: d.Log}), chain...),
 		// tenantctl:modules (`tenantctl make:module` adds new modules above this line; keep it)
 	}
+	if d.Operator != nil && d.OperatorKeyHash != "" {
+		if h, err := operator.NewHandler(d.Operator, d.OperatorKeyHash, d.OperatorLimiter); err == nil {
+			mods = append(mods, h)
+		} else if d.Log != nil {
+			d.Log.Error("operator API is off", "error", err)
+		}
+	}
+	return mods
 }
 
 // tenantRun opens a transaction bound to a tenant on the database of the tenant: through the router when there is
