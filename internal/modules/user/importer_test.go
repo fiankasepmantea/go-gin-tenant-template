@@ -202,7 +202,53 @@ func TestTemplate_RoundTrips(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil || strings.Join(first, ",") != "username,email,name,password,group,is_active" {
+	if err != nil || strings.Join(first, ",") != "username,email,name,password,group,is_active,group_rank,unit_code,position" {
 		t.Fatalf("header row: %v %v", first, err)
+	}
+}
+
+// The columns group_rank, unit_code and position are optional: a file without them, and rows that leave them
+// empty, import as before. A filled cell is checked.
+func TestImport_OptionalColumns(t *testing.T) {
+	full := append(append([]string{}, head...), "group_rank", "unit_code", "position")
+	im, st := newImporter(fakeTaken{})
+	im.WithRefs(
+		func(_ context.Context, code string) (string, error) {
+			if code == "1234567" {
+				return "unit-cibiru", nil
+			}
+			return "", core.ErrNotFound
+		},
+		func(_ context.Context, name string) (string, error) {
+			if name == "anggota" {
+				return "pos-anggota", nil
+			}
+			return "", core.ErrNotFound
+		},
+	)
+	st.positions = map[string]int{"pos-anggota": 10}
+	ctx := context.Background()
+
+	ok := workbook(t, full,
+		[]string{"budi", "budi@a.test", "Budi", goodPW, "", "", "", "", ""},
+		[]string{"siti", "siti@a.test", "Siti", goodPW, "", "", "20", "1234567", "Anggota"},
+	)
+	if res, err := im.Import(ctx, ok, false); err != nil || res.Created != 2 {
+		t.Fatalf("optional columns: %+v %v", res, err)
+	}
+
+	bad := workbook(t, full,
+		[]string{"a1a", "a1@a.test", "A", goodPW, "", "", "5000", "", ""},
+		[]string{"a2a", "a2@a.test", "A", goodPW, "", "", "x", "", ""},
+		[]string{"a3a", "a3@a.test", "A", goodPW, "", "", "", "9", ""},
+		[]string{"a4a", "a4@a.test", "A", goodPW, "", "", "", "", "Nope"},
+	)
+	_, err := im.Import(ctx, bad, true)
+	got := ""
+	for _, p := range problems(t, err) {
+		got += strconv.Itoa(p.Line) + p.Field + ":" + p.Rule + " "
+	}
+	if got != "2group_rank:format 3group_rank:format 4unit_code:unknown 5position:unknown " {
+		t.Fatalf("problems: %q", got)
 	}
 }

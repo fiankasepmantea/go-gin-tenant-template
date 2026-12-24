@@ -24,7 +24,7 @@ const (
 // Columns of the import sheet. The first row of the first sheet holds these names, in any order.
 var (
 	requiredColumns = []string{"username", "email", "name", "password"}
-	optionalColumns = []string{"group", "is_active"}
+	optionalColumns = []string{"group", "is_active", "group_rank", "unit_code", "position"}
 )
 
 var (
@@ -52,6 +52,10 @@ type Row struct {
 	Password string
 	Group    string
 	IsActive string
+	// GroupRank, UnitCode and Position are optional: an administrator can fill them in later by editing the user.
+	GroupRank string
+	UnitCode  string
+	Position  string
 }
 
 // ReadSheet reads the users from the first sheet of an .xlsx file. Cells are read as text, exactly as typed
@@ -72,6 +76,7 @@ func ReadSheet(data []byte) ([]Row, error) {
 			Line: line, Username: cell(cells, index, "username"), Email: cell(cells, index, "email"),
 			Name: cell(cells, index, "name"), Password: cell(cells, index, "password"),
 			Group: cell(cells, index, "group"), IsActive: cell(cells, index, "is_active"),
+			GroupRank: cell(cells, index, "group_rank"), UnitCode: cell(cells, index, "unit_code"), Position: cell(cells, index, "position"),
 		}
 		if r == (Row{Line: line}) {
 			return nil // blank row
@@ -136,13 +141,17 @@ func cell(cells []string, index map[string]int, column string) string {
 func Template() ([]byte, error) {
 	head := append(append([]string{}, requiredColumns...), optionalColumns...)
 	return xlsx.Write(
-		xlsx.Sheet{Name: "Users", Header: true, Widths: []float64{22, 22, 22, 22, 22, 22}, Rows: [][]string{head}},
+		xlsx.Sheet{Name: "Users", Header: true, Widths: []float64{22, 22, 22, 22, 22, 22, 14, 18, 22}, Rows: [][]string{head}},
 		xlsx.Sheet{Name: "Help", Widths: []float64{100}, Rows: [][]string{
 			{"Fill the Users sheet, one user per row, then upload the file. Only the first sheet is read."},
 			{"username: 3 to 64 characters. email: a valid address. name: up to 100 characters."},
 			{fmt.Sprintf("password: at least %d characters. It is stored as a hash and cannot be shown again.", password.MinLength)},
 			{"group (optional): the NAME of an existing group. Leave empty for no group."},
 			{"is_active (optional): yes or no. Empty means yes."},
+			{"group_rank (optional): the level, a whole number from 0 to 1000. Empty: the level of the position, or else the default level of the group."},
+			{"unit_code (optional): the CODE of an existing unit (digits). Empty: no unit, or the unit of whoever imports."},
+			{"position (optional): the NAME of an existing position. Empty means no position."},
+			{"group_rank, unit_code and position may stay empty: an administrator can edit the user later."},
 			{fmt.Sprintf("At most %d users per file. If one row is wrong, nothing is imported.", MaxImportRows)},
 		}},
 	)

@@ -179,3 +179,127 @@ func TestStructureScope_Import(t *testing.T) {
 		t.Fatalf("the description is kept: %s", res.Raw)
 	}
 }
+
+// A commander (group komando, level 50, in unit 1) manages the members of the groups below their level in the
+// units below, adds and changes those groups, and never a group without a level (the administrator group).
+func TestStructureScope_Commander(t *testing.T) {
+	e, admin := userAdmin(t)
+	ctx := context.Background()
+	const users = "/api/v1/users"
+
+	for _, u := range [][2]string{{"1", "Mabes"}, {"12", "Polda"}, {"123", "Cibiru"}} {
+		if _, err := e.prov.CreateUnit(ctx, "tokoa", u[0], u[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, g := range []struct {
+		name string
+		rank int
+	}{{"komando", 50}, {"anggota", 10}} {
+		if _, err := e.prov.CreateGroupWith(ctx, "tokoa", g.name, "", "unit"); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.prov.SetGroupDefaultRank(ctx, "tokoa", g.name, g.rank); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := e.prov.GrantEndpoints(ctx, "tokoa", "komando", false, []string{
+		"GET /api/v1/users", "GET /api/v1/users/:id", "POST /api/v1/users", "PATCH /api/v1/users/:id", "DELETE /api/v1/users/:id",
+		"GET /api/v1/users/:id/transfers", "GET /api/v1/groups", "POST /api/v1/groups", "PATCH /api/v1/groups/:id",
+		"DELETE /api/v1/groups/:id", "GET /api/v1/units", "GET /api/v1/positions",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []struct{ name, group, unit string }{{"mabes", "komando", "1"}, {"anggota-a", "anggota", "123"}} {
+		if _, err := e.prov.CreateTenantUser(ctx, "tokoa", m.name, m.name+"@x.test", m.name, "password-of-"+m.name+"-aa"); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.prov.SetUserGroup(ctx, "tokoa", m.name, m.group); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.prov.SetUserUnit(ctx, "tokoa", m.name, m.unit); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.prov.SetUserRank(ctx, "tokoa", "mabes", 50); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.prov.SetUserRank(ctx, "tokoa", "anggota-a", 10); err != nil {
+		t.Fatal(err)
+	}
+	settle()
+
+	ids := map[string]string{}
+	for _, u := range page2(t, call(t, e.r, http.MethodGet, users+"?per_page=100", admin, "")) {
+		ids[u.Username] = u.ID
+	}
+	groupIDs := map[string]string{}
+	res := call(t, e.r, http.MethodGet, "/api/v1/groups?per_page=100", admin, "")
+	for _, name := range []string{"komando", "anggota"} {
+		i := strings.Index(res.Raw, `"name":"`+name+`"`)
+		if i < 0 {
+			t.Fatalf("group %s: %s", name, res.Raw)
+		}
+		j := strings.LastIndex(res.Raw[:i], `"group_id":"`) + len(`"group_id":"`)
+		groupIDs[name] = res.Raw[j : j+36]
+	}
+	m := login(t, e.r, "/api/v1/auth/login", "tokoa", "mabes", "password-of-mabes-aa")
+
+	// the member of another group, in a unit below, is the commander's to manage
+	res = call(t, e.r, http.MethodGet, users+"/"+ids["anggota-a"], m, "")
+	if res.Status != 200 || !strings.Contains(res.Raw, `"can_manage":true`) {
+		t.Fatalf("mabes gets the member: %d %s", res.Status, res.Raw)
+	}
+	if res := call(t, e.r, http.MethodPatch, users+"/"+ids["anggota-a"], m, `{"name":"Alpha"}`); res.Status != 200 {
+		t.Fatalf("mabes edits the member: %d %s", res.Status, res.Raw)
+	}
+	if res := call(t, e.r, http.MethodPatch, users+"/"+ids["anggota-a"], m, `{"is_active":false}`); res.Status != 200 {
+		t.Fatalf("mabes deactivates the member: %d %s", res.Status, res.Raw)
+	}
+	if res := call(t, e.r, http.MethodGet, users+"/"+ids["anggota-a"]+"/transfers", m, ""); res.Status != 200 {
+		t.Fatalf("mabes reads the history of the member: %d %s", res.Status, res.Raw)
+	}
+	// a user of a group without a level (the administrator) is not theirs, and not even visible beside the tree
+	if res := call(t, e.r, http.MethodPatch, users+"/"+ids["alice"], m, `{"name":"x"}`); res.Status == 200 {
+		t.Fatalf("mabes edits the administrator: %d %s", res.Status, res.Raw)
+	}
+	// a new user of the group below, in a unit below
+	units := call(t, e.r, http.MethodGet, "/api/v1/units?per_page=100", m, "")
+	i := strings.Index(units.Raw, `"code":"123"`)
+	if i < 0 {
+		t.Fatalf("units: %s", units.Raw)
+	}
+	j := strings.LastIndex(units.Raw[:i], `"unit_id":"`) + len(`"unit_id":"`)
+	body := `{"username":"anggota-d","email":"d@x.test","name":"D","password":"password-of-d-aaaaa","group_id":"` + groupIDs["anggota"] + `","unit_id":"` + units.Raw[j:j+36] + `"}`
+	if res := call(t, e.r, http.MethodPost, users, m, body); res.Status != 201 {
+		t.Fatalf("mabes adds a member: %d %s", res.Status, res.Raw)
+	}
+	// ... but not a user of the own group in the unit of a peer level: a group above or without level is refused
+	body = strings.Replace(body, groupIDs["anggota"], "00000000-0000-7000-8000-000000000000", 1)
+	body = strings.Replace(body, "anggota-d", "anggota-e", 1)
+	body = strings.Replace(body, "d@x.test", "e@x.test", 1)
+	if res := call(t, e.r, http.MethodPost, users, m, body); res.Status == 201 {
+		t.Fatalf("mabes adds a user to an unknown group: %s", res.Raw)
+	}
+
+	// groups: the own one and the one below, never the administrator group; only the one below is changeable
+	res = call(t, e.r, http.MethodGet, "/api/v1/groups?per_page=100", m, "")
+	if res.Status != 200 || !strings.Contains(res.Raw, `"name":"anggota"`) || !strings.Contains(res.Raw, `"name":"komando"`) || strings.Contains(res.Raw, `"name":"admin"`) {
+		t.Fatalf("mabes lists groups: %d %s", res.Status, res.Raw)
+	}
+	if res := call(t, e.r, http.MethodPatch, "/api/v1/groups/"+groupIDs["anggota"], m, `{"description":"members"}`); res.Status != 200 {
+		t.Fatalf("mabes edits the group below: %d %s", res.Status, res.Raw)
+	}
+	if res := call(t, e.r, http.MethodPatch, "/api/v1/groups/"+groupIDs["komando"], m, `{"description":"x"}`); res.Status != 403 {
+		t.Fatalf("mabes edits the own group: %d %s", res.Status, res.Raw)
+	}
+	if res := call(t, e.r, http.MethodPost, "/api/v1/groups", m, `{"name":"taruna","default_rank":20}`); res.Status != 201 {
+		t.Fatalf("mabes adds a group below: %d %s", res.Status, res.Raw)
+	}
+	if res := call(t, e.r, http.MethodPost, "/api/v1/groups", m, `{"name":"rival","default_rank":50}`); res.Status != 403 {
+		t.Fatalf("mabes adds a group at the own level: %d %s", res.Status, res.Raw)
+	}
+	if res := call(t, e.r, http.MethodDelete, "/api/v1/groups/"+groupIDs["anggota"], m, ""); res.Status != 409 {
+		t.Fatalf("mabes deletes a group that has users: %d %s", res.Status, res.Raw)
+	}
+}

@@ -577,5 +577,15 @@ func (r *Repository) ViewerOf(ctx context.Context, userID string) (Viewer, error
 	if row.UnitCode != nil {
 		v.UnitCode = *row.UnitCode
 	}
+	if v.Limited && v.ByUnit && v.Rank > 0 {
+		// The groups below a commander: a default level above 0 (a group without a level is never below anyone,
+		// that is how administrator groups stay out) and under the rank of the commander.
+		err := database.From(ctx, r.db).Table("groups").
+			Where("tenant_id = ? AND deleted_at IS NULL AND default_rank > 0 AND default_rank < ?", tid, v.Rank).
+			Select("group_id::text").Scan(&v.LowerGroupIDs).Error
+		if err != nil {
+			return Viewer{}, fmt.Errorf("users: read lower groups: %w", err)
+		}
+	}
 	return v, nil
 }

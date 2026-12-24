@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/core"
-	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/tenant"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/user"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/auth"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/idgen"
@@ -131,7 +130,7 @@ func (a *Account) RequestReset(ctx context.Context, in ResetRequest) error {
 			return nil
 		}
 		t, err := a.d.Tenants.FindByCode(ctx, code)
-		if errors.Is(err, core.ErrNotFound) || (err == nil && t.Status != tenant.StatusActive) {
+		if errors.Is(err, core.ErrNotFound) || (err == nil && !t.Usable(a.d.Now())) {
 			return nil
 		}
 		if err != nil {

@@ -123,6 +123,37 @@ Unduhan memakai `Content-Type: application/vnd.android.package-archive`, `ETag` 
 - **Offboarding klien**: gunakan perintah `tenantctl` tenant suspend (hentikan akses, data tetap), tenant export (arsip zip data dan file untuk klien), lalu setelah masa simpan sesuai kontrak, tenant delete dengan --confirm berisi kode tenant (permanen, hanya untuk tenant yang sudah di-suspend). Database khusus tenant tidak ikut di-drop dan backup harus dibersihkan sendiri. Rincian: docs/offboarding.md.
 - **Kebocoran kredensial**: ganti password akun terkait (sesi berakhir); bila `PASETO_KEY` bocor, ikuti langkah rotasi di Panduan Operator.
 
+## 5a. Kontrak, jatuh tempo, dan suspend otomatis
+
+Setiap tenant punya kontrak: tanggal mulai dan berakhir, hari toleransi (default 7), nilai dalam rupiah, dan catatan.
+Tanggal berakhir ditambah hari toleransi adalah hari terakhir tenant bisa dipakai. Setelah hari itu:
+
+- login menjawab `403 tenant_suspended` ("langganan berakhir, hubungi administrator") bila username dan password benar
+  (kredensial salah tetap `401` seperti biasa, sehingga status tenant tidak terbuka bagi orang asing);
+- `tenantctl tenant enforce` (cron, harian) atau server sendiri (tiap `CONTRACT_ENFORCE_INTERVAL`, default `1h`, `0`
+  mematikannya) men-suspend tenant dan mencabut semua refresh token; alasan `contract ended` dan waktunya disimpan.
+
+```bash
+tenantctl tenant contract --code acme --starts 2026-01-01 --ends 2026-12-31 --grace 7 --amount 1500000000 --note "invoice 2026-001"
+tenantctl tenant due --within 30      # siapa yang perlu dihubungi: berakhir dalam 30 hari atau sudah lewat
+tenantctl tenant enforce              # suspend semua yang habis (aman diulang)
+tenantctl tenant contract --code acme --ends 2027-12-31   # sudah bayar lagi: tanggal berakhir baru ...
+tenantctl tenant resume --code acme                       # ... lalu resume (tenant tidak aktif sendiri)
+```
+
+Tenant tanpa tanggal berakhir tidak pernah kedaluwarsa. Tenant yang di-suspend manual (`tenant suspend`) tetap
+suspended apa pun isi kontraknya.
+
+**Konsol operator.** Aksi yang sama tersedia sebagai API di `/api/v1/operator/*` (daftar, jatuh tempo, atur kontrak,
+suspend, resume, enforce) dan sebagai halaman `/operator` di konsol web. Semuanya memakai satu kunci rahasia, bukan akun pengguna:
+
+```bash
+KEY=$(openssl rand -hex 32); printf '%s' "$KEY" | sha256sum | cut -d' ' -f1   # hash-nya ke OPERATOR_KEY_SHA256, KEY simpan di password manager
+```
+
+Yang dikonfigurasi hanya SHA-256 (`OPERATOR_KEY_SHA256`); tanpa itu API-nya tidak ada. Kunci salah dihitung per alamat
+(10 per 15 menit) lalu ditolak dengan `429`. Ganti kunci dengan membuat yang baru dan mengubah hash-nya.
+
 ## 6. Pemecahan masalah
 
 | Gejala | Penyebab | Tindakan |

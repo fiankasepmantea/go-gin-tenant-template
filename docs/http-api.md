@@ -38,6 +38,7 @@ Error:
 | `invalid_refresh_token` | 401 | Refresh token unknown, expired or already used |
 | `token_expired` | 401 | Access token expired; refresh it |
 | `forbidden` | 403 | Authenticated but not allowed (also: a platform token on a tenant resource) |
+| `tenant_suspended` | 403 | Login only: the username and password are right, but the organisation is suspended or its contract has ended |
 | `not_found` | 404 | No such record or route. A record of another tenant is also `not_found` |
 | `method_not_allowed` | 405 | |
 | `conflict` | 409 | The record already exists (unique constraint) |
@@ -142,3 +143,18 @@ h.Register(rg.Group("/groups", middleware.Authenticate(mgr), middleware.TenantTx
 Database errors are mapped in one place (`core`): unique violation -> `ErrConflict` (409), foreign key ->
 `ErrReference` (422), wrong type / NOT NULL / CHECK -> `ErrInvalidInput` (400). A unique-violation error still
 wraps the driver error, so code that needs it (the CLI) can use `errors.As`.
+
+## Operator API
+
+`/api/v1/operator/*` is the platform side (contracts of tenants). It is not a tenant route: there is no tenant context and
+no RBAC, only `Authorization: Bearer <operator key>` checked against `OPERATOR_KEY_SHA256` in constant time. The routes
+exist only when that variable is set. Ten wrong keys per address in 15 minutes lead to `429` with `Retry-After`.
+
+| Route | Purpose |
+|---|---|
+| `GET /operator/tenants` | every tenant with contract, `days_left`, `in_grace`, `overdue`; overdue first |
+| `GET /operator/tenants/due?within=30` | active tenants whose contract ends within N days or ended |
+| `PUT /operator/tenants/:code/contract` | body `amount`, `starts_on`, `ends_on`, `grace_days`, `note`; omitted fields are kept, an empty date clears it |
+| `POST /operator/tenants/:code/suspend` | optional body `reason`; revokes all refresh tokens |
+| `POST /operator/tenants/:code/resume` | |
+| `POST /operator/enforce` | suspend every tenant whose contract and grace days ran out; returns `suspended: [codes]` |

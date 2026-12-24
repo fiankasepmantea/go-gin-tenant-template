@@ -212,8 +212,8 @@ func TestAuth_SuspendedTenantAndInactiveUser(t *testing.T) {
 	if err := a.owner.Exec("UPDATE tenants SET status = 'suspended' WHERE code = 'tokoa'").Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.svc.Login(ctx, in); !errors.Is(err, session.ErrInvalidCredentials) {
-		t.Errorf("suspended tenant: %v", err)
+	if _, err := a.svc.Login(ctx, in); !errors.Is(err, session.ErrTenantSuspended) {
+		t.Errorf("suspended tenant, right credentials: %v", err)
 	}
 }
 
@@ -464,7 +464,7 @@ func TestProvision_SuspendAndResumeTenant(t *testing.T) {
 	if err := a.prov.SetTenantStatus(ctx, "tokoa", "suspended"); err != nil {
 		t.Fatalf("suspend: %v", err)
 	}
-	if _, err := a.svc.Login(ctx, inA); !errors.Is(err, session.ErrInvalidCredentials) {
+	if _, err := a.svc.Login(ctx, inA); !errors.Is(err, session.ErrTenantSuspended) {
 		t.Errorf("login of a suspended tenant: %v", err)
 	}
 	if _, err := a.svc.Refresh(ctx, tok.RefreshToken, "it", "127.0.0.1"); err == nil {

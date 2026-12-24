@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/mail"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -51,9 +52,22 @@ type GroupLookup func(ctx context.Context, name string) (string, error)
 // are created only when no row has a problem. The request's transaction also rolls everything back when a
 // create fails midway.
 type Importer struct {
-	users  *Service
-	taken  Taken
-	groups GroupLookup
+	users     *Service
+	taken     Taken
+	groups    GroupLookup
+	units     RefLookup
+	positions RefLookup
+}
+
+// RefLookup returns the id of the unit (by code) or of the position (by name) in the tenant of the context, or
+// core.ErrNotFound.
+type RefLookup func(ctx context.Context, key string) (string, error)
+
+// WithRefs sets how the optional columns unit_code and position find their record. Without them a row that fills
+// one of these columns is refused ("unknown").
+func (im *Importer) WithRefs(units, positions RefLookup) *Importer {
+	im.units, im.positions = units, positions
+	return im
 }
 
 // NewImporter creates the importer. Users are created through the Service, so the password policy and the
@@ -93,7 +107,7 @@ func (im *Importer) ImportAs(ctx context.Context, actorID string, data []byte, d
 	}
 	if viewer != nil {
 		for i, in := range inputs {
-			if in.GroupID != nil && (viewer.GroupID == nil || *in.GroupID != *viewer.GroupID) {
+			if in.GroupID != nil && !viewer.mayUseGroup(*in.GroupID) {
 				problems = append(problems, RowError{Line: rows[i].Line, Field: "group", Rule: "outside"})
 			}
 		}
@@ -116,6 +130,15 @@ func (im *Importer) ImportAs(ctx context.Context, actorID string, data []byte, d
 			_, err = im.users.Create(ctx, in)
 		}
 		if err != nil {
+			// What the actor may not hand out is a problem of the row, like the checks before: nothing is created.
+			switch {
+			case errors.Is(err, ErrOutsideUnit):
+				return nil, newImportError([]RowError{{Line: rows[i].Line, Field: "unit_code", Rule: "outside"}})
+			case errors.Is(err, ErrAboveRank):
+				return nil, newImportError([]RowError{{Line: rows[i].Line, Field: "group_rank", Rule: "outside"}})
+			case errors.Is(err, ErrOutsideGroup):
+				return nil, newImportError([]RowError{{Line: rows[i].Line, Field: "group", Rule: "outside"}})
+			}
 			if errors.Is(err, core.ErrConflict) { // someone created the same user after the check
 				return nil, newImportError([]RowError{{Line: rows[i].Line, Field: "username", Rule: "taken"}})
 			}
@@ -137,11 +160,13 @@ func newImportError(all []RowError) *ImportError {
 // check validates every row and turns them into inputs. It collects all problems instead of stopping at the first.
 func (im *Importer) check(ctx context.Context, rows []Row) ([]CreateInput, []RowError, error) {
 	var (
-		problems  []RowError
-		inputs    = make([]CreateInput, len(rows))
-		usernames = map[string]int{}
-		emails    = map[string]int{}
-		groupIDs  = map[string]*string{}
+		problems    []RowError
+		inputs      = make([]CreateInput, len(rows))
+		usernames   = map[string]int{}
+		emails      = map[string]int{}
+		groupIDs    = map[string]*string{}
+		unitIDs     = map[string]*string{}
+		positionIDs = map[string]*string{}
 	)
 	bad := func(r Row, field, rule string) { problems = append(problems, RowError{r.Line, field, rule}) }
 
@@ -215,6 +240,34 @@ func (im *Importer) check(ctx context.Context, rows []Row) ([]CreateInput, []Row
 			}
 			in.GroupID = id
 		}
+		if r.GroupRank != "" {
+			n, err := strconv.Atoi(r.GroupRank)
+			if err != nil || n < 0 || n > 1000 {
+				bad(r, "group_rank", "format")
+			} else {
+				in.GroupRank = &n
+			}
+		}
+		if r.UnitCode != "" {
+			id, err := im.ref(ctx, im.units, unitIDs, r.UnitCode)
+			if err != nil {
+				return nil, nil, err
+			}
+			if id == nil {
+				bad(r, "unit_code", "unknown")
+			}
+			in.UnitID = id
+		}
+		if r.Position != "" {
+			id, err := im.ref(ctx, im.positions, positionIDs, strings.ToLower(r.Position))
+			if err != nil {
+				return nil, nil, err
+			}
+			if id == nil {
+				bad(r, "position", "unknown")
+			}
+			in.PositionID = id
+		}
 		inputs[i] = in
 	}
 
@@ -239,6 +292,26 @@ func (im *Importer) check(ctx context.Context, rows []Row) ([]CreateInput, []Row
 		}
 	}
 	return inputs, problems, nil
+}
+
+// ref finds the id for key with lookup and remembers the answer in seen; nil means unknown (or no lookup).
+func (im *Importer) ref(ctx context.Context, lookup RefLookup, seen map[string]*string, key string) (*string, error) {
+	if id, ok := seen[key]; ok {
+		return id, nil
+	}
+	var id *string
+	if lookup != nil {
+		v, err := lookup(ctx, key)
+		switch {
+		case err == nil:
+			id = &v
+		case errors.Is(err, core.ErrNotFound):
+		default:
+			return nil, err
+		}
+	}
+	seen[key] = id
+	return id, nil
 }
 
 // validEmail accepts a plain address like a@b.test, not "Name <a@b.test>".

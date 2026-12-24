@@ -17,6 +17,7 @@ import (
 
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/app"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/config"
+	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/operator"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/session"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/tenant"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/user"
@@ -114,8 +115,13 @@ func run() error {
 		tenantctx.SubdomainResolver{BaseDomain: cfg.Tenant.BaseDomain},
 		tenantctx.HeaderResolver{Name: cfg.Tenant.Header},
 	)
+	ops := operator.NewService(db, router.InTenantTx, nil, log)
 	modules := app.Modules(app.Deps{Log: log, DB: db, Router: router, Tokens: tokens, Sessions: sessions, Account: account, Resolver: resolver, Hasher: hasher,
-		Storage: blobs, MaxUpload: cfg.Storage.MaxUploadBytes(), MaxAPK: cfg.Storage.MaxAPKBytes()})
+		Storage: blobs, MaxUpload: cfg.Storage.MaxUploadBytes(), MaxAPK: cfg.Storage.MaxAPKBytes(),
+		Operator: ops, OperatorKeyHash: cfg.Operator.KeySHA256, OperatorLimiter: limiter})
+	if cfg.Operator.KeySHA256 == "" {
+		log.Info("operator API is off: set OPERATOR_KEY_SHA256 to turn it on")
+	}
 
 	metrics := observability.NewRegistry(version.Version)
 	if sqlDB, err := db.DB(); err == nil {
@@ -142,6 +148,13 @@ func run() error {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
+	// Tenants whose contract ran out are suspended every CONTRACT_ENFORCE_INTERVAL (and once at the start).
+	loopCtx, stopLoop := context.WithCancel(context.Background())
+	defer stopLoop()
+	if cfg.Operator.EnforceInterval > 0 {
+		go enforceLoop(loopCtx, ops, cfg.Operator.EnforceInterval, log)
+	}
+
 	serveErr := make(chan error, 1)
 	go func() {
 		log.Info("server running", "addr", srv.Addr, "env", cfg.Env, "version", version.Version)
@@ -166,6 +179,26 @@ func run() error {
 	err = srv.Shutdown(shutdownCtx)
 	account.Wait() // let the e-mails that are being sent finish
 	return err
+}
+
+// enforceLoop suspends the tenants whose contract ran out, now and then every interval, until ctx ends.
+func enforceLoop(ctx context.Context, ops *operator.Service, every time.Duration, log *slog.Logger) {
+	run := func() {
+		if _, err := ops.Enforce(ctx); err != nil && ctx.Err() == nil {
+			log.Error("enforce contracts", "error", err)
+		}
+	}
+	run()
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			run()
+		}
+	}
 }
 
 // newLimiter creates the rate limiter: Redis when REDIS_ADDR is set, otherwise memory (one replica only).

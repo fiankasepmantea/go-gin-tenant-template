@@ -27,6 +27,13 @@ The first sheet is read. Its first row names the columns, in any order (upper or
 | `password` | yes | the password policy (at least 10 characters); stored as a hash |
 | `group` | no | the **name** of an existing group of the tenant; empty means no group |
 | `is_active` | no | `yes`/`no` (also `true`/`false`, `1`/`0`); empty means yes |
+| `group_rank` | no | the level, a whole number 0 to 1000; empty: the level of the position, or else the default level of the group |
+| `unit_code` | no | the **code** of an existing unit (digits); empty: no unit, or the unit of whoever imports |
+| `position` | no | the **name** of an existing position; empty means no position |
+
+`group_rank`, `unit_code` and `position` may stay empty: an administrator edits the user later. A unit code or a
+position name that does not exist is a problem of the row (`unknown`); a unit or level the importer may not hand out
+is `outside`. The picture is not part of the sheet: a picture is a file, uploaded for the user afterwards.
 
 Completely empty rows are skipped. Cells are read as typed, so a password or username made of digits stays as it is.
 

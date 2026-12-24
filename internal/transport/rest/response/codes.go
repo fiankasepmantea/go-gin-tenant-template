@@ -13,6 +13,7 @@ const (
 	CodeInvalidRefreshToken Code = "invalid_refresh_token" // 401: refresh token unknown, expired, or already used
 	CodeTokenExpired        Code = "token_expired"         // 401: access token expired; refresh it
 	CodeForbidden           Code = "forbidden"             // 403: authenticated, but not allowed
+	CodeTenantSuspended     Code = "tenant_suspended"      // 403: right credentials, but the organisation is suspended or its contract ended
 	CodeNotFound            Code = "not_found"             // 404: no such record or route (also for other tenants' records)
 	CodeMethodNotAllowed    Code = "method_not_allowed"    // 405
 	CodeConflict            Code = "conflict"              // 409: the record already exists
@@ -30,6 +31,7 @@ var statusOf = map[Code]int{
 	CodeInvalidRefreshToken: http.StatusUnauthorized,
 	CodeTokenExpired:        http.StatusUnauthorized,
 	CodeForbidden:           http.StatusForbidden,
+	CodeTenantSuspended:     http.StatusForbidden,
 	CodeNotFound:            http.StatusNotFound,
 	CodeMethodNotAllowed:    http.StatusMethodNotAllowed,
 	CodeConflict:            http.StatusConflict,
@@ -47,6 +49,7 @@ var defaultMessage = map[Code]string{
 	CodeInvalidRefreshToken: "The refresh token is invalid or expired. Please log in again.",
 	CodeTokenExpired:        "The access token has expired.",
 	CodeForbidden:           "You are not allowed to access this resource.",
+	CodeTenantSuspended:     "The subscription of this organisation has ended. Contact the administrator of your organisation.",
 	CodeNotFound:            "The requested resource was not found.",
 	CodeMethodNotAllowed:    "This method is not allowed for the resource.",
 	CodeConflict:            "The record already exists.",

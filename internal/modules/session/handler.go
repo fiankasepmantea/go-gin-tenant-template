@@ -173,6 +173,8 @@ func (h *Handler) respond(c *gin.Context, tok *Tokens, err error) {
 		// answered by isRateLimited
 	case errors.Is(err, ErrInvalidCredentials):
 		response.Abort(c, response.CodeInvalidCredentials, "Invalid tenant, username or password.")
+	case errors.Is(err, ErrTenantSuspended):
+		response.Abort(c, response.CodeTenantSuspended, "")
 	case errors.Is(err, ErrInvalidRefreshToken):
 		response.Abort(c, response.CodeInvalidRefreshToken, "The refresh token is invalid or expired. Please log in again.")
 	default:

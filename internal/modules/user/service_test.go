@@ -1142,3 +1142,30 @@ type failingUpdate struct {
 }
 
 func (f *failingUpdate) Update(context.Context, string, map[string]any) error { return f.err }
+
+// A commander manages the users of the groups below their own level, in the units below, and nobody of a group
+// above or without a level.
+func TestViewer_MayChangeAcrossGroups(t *testing.T) {
+	strp := func(s string) *string { return &s }
+	cmd := Viewer{UserID: "m", GroupID: strp("komando"), Rank: 50, Limited: true, ByUnit: true, UnitCode: "1", LowerGroupIDs: []string{"anggota"}}
+	for _, tc := range []struct {
+		name string
+		u    User
+		want bool
+	}{
+		{"member below, unit below", User{ID: "a", GroupID: strp("anggota"), GroupRank: 10, UnitCode: strp("1234567")}, true},
+		{"commander of the same group below", User{ID: "c", GroupID: strp("komando"), GroupRank: 50, UnitCode: strp("123")}, true},
+		{"member of the own unit, lower level", User{ID: "a2", GroupID: strp("anggota"), GroupRank: 10, UnitCode: strp("1")}, true},
+		{"group without level", User{ID: "x", GroupID: strp("admin"), GroupRank: 0, UnitCode: strp("123")}, false},
+		{"peer in the own unit", User{ID: "p", GroupID: strp("komando"), GroupRank: 50, UnitCode: strp("1")}, false},
+		{"no group", User{ID: "n", UnitCode: strp("123")}, false},
+	} {
+		if got := cmd.mayChange(&tc.u); got != tc.want {
+			t.Errorf("%s: mayChange = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	member := Viewer{UserID: "a", GroupID: strp("anggota"), Rank: 10, Limited: true, ByUnit: false}
+	if member.mayUseGroup("komando") || !member.mayUseGroup("anggota") {
+		t.Error("a member works with the own group only")
+	}
+}

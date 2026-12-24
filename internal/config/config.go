@@ -37,6 +37,13 @@ type Config struct {
 	Metrics  Metrics
 	Docs     Docs
 	Storage  Storage
+	Operator Operator
+}
+
+// Operator configures the platform side: the key of the operator API and the check for ended contracts.
+type Operator struct {
+	KeySHA256       string        // OPERATOR_KEY_SHA256: hex SHA-256 of the key; empty: the /operator API is off
+	EnforceInterval time.Duration // CONTRACT_ENFORCE_INTERVAL: how often the server suspends ended contracts; 0: never
 }
 
 // Storage configures where uploaded files are kept (docs/files.md).
@@ -306,6 +313,10 @@ func fromEnv() (*Config, error) {
 			MaxUploadM: l.int("UPLOAD_MAX_MB", 10),
 			MaxAPKM:    l.int("UPLOAD_APK_MAX_MB", 200),
 		},
+		Operator: Operator{
+			KeySHA256:       strings.ToLower(l.str("OPERATOR_KEY_SHA256", "")),
+			EnforceInterval: l.dur("CONTRACT_ENFORCE_INTERVAL", time.Hour),
+		},
 		Docs: Docs{Enabled: l.bool("DOCS_ENABLED", env != "production")},
 		Metrics: Metrics{
 			Enabled: l.bool("METRICS_ENABLED", env != "production"),
@@ -380,6 +391,12 @@ func (c *Config) Validate() error {
 	}
 	errs = append(errs, c.validateServices()...)
 	errs = append(errs, c.validateTenantDBs()...)
+	if k := c.Operator.KeySHA256; k != "" && !validSHA256Hex(k) {
+		errs = append(errs, errors.New("OPERATOR_KEY_SHA256 must be the SHA-256 of the key as 64 hex characters"))
+	}
+	if c.Operator.EnforceInterval < 0 {
+		errs = append(errs, errors.New("CONTRACT_ENFORCE_INTERVAL must not be negative (0 turns it off)"))
+	}
 	if c.IsProduction() && c.Metrics.Enabled && len(c.Metrics.Token) < 16 {
 		errs = append(errs, errors.New("METRICS_ENABLED=true in production needs METRICS_TOKEN of at least 16 characters (or leave METRICS_ENABLED off)"))
 	}
@@ -552,4 +569,16 @@ func (l *loader) dur(key string, def time.Duration) time.Duration {
 		return def
 	}
 	return d
+}
+
+func validSHA256Hex(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for _, r := range s {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return false
+		}
+	}
+	return true
 }

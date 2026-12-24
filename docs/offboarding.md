@@ -6,7 +6,7 @@ A client leaves in three steps, each one its own command so that nothing is lost
 
 | Step | Command | Reversible? |
 | --- | --- | --- |
-| Suspend / resume | `tenantctl tenant suspend --code acme` / `resume` | yes |
+| Suspend / resume | `tenantctl tenant suspend --code acme` / `resume` (also automatic when the contract ends: see the Platform Admin guide, 5a) | yes |
 | Export the data | `tenantctl tenant export --code acme --out acme.zip` | n/a (read only) |
 | Delete everything | `tenantctl tenant delete --code acme --confirm acme` | **no** |
 
