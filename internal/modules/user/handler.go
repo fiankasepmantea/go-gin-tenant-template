@@ -237,7 +237,7 @@ func failUser(c *gin.Context, err error) {
 	case errors.Is(err, ErrOutsideUnit):
 		response.Abort(c, response.CodeForbidden, "You can only manage users of your own unit and the units below it.")
 	case errors.Is(err, ErrAboveRank):
-		response.Abort(c, response.CodeForbidden, "You cannot give a rank above your own.")
+		response.Abort(c, response.CodeForbidden, "The level of the user must be below your own level (the level of the position, or of the group, is above it).")
 	case errors.Is(err, ErrWeakPassword):
 		rule, msg := "min", "The password is too short."
 		if errors.Is(err, password.ErrTooLong) {

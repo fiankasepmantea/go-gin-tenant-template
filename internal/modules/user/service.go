@@ -29,7 +29,8 @@ var (
 // below it (the group has user_visibility "unit"), and the request would put a user somewhere else.
 var ErrOutsideUnit = errors.New("user: outside your unit")
 
-// ErrAboveRank: the user making the request may only give rank up to their own.
+// ErrAboveRank: the user making the request may only give a level below their own (a commander, in the own unit)
+// or up to their own (a member of a group that shows its own members).
 var ErrAboveRank = errors.New("user: rank above your own")
 
 // visibilityTenant is the value of groups.user_visibility that shows every user of the tenant.
@@ -435,16 +436,15 @@ func (s *Service) CreateAs(ctx context.Context, actorID string, in CreateInput) 
 	if err != nil {
 		return nil, err
 	}
-	// No rank sent: the user starts with the default rank of the group. A creator who cannot give that much gets
-	// the most they can give, so a form that leaves the rank to the group never fails because of it.
-	defaulted := false
+	// No rank sent: the user starts with the level of the position, or the default level of the group. That level
+	// is checked like a level that was sent: a creator never silently gives less than the form said (that made a
+	// "deputy" with the level of the chief, who could then not be managed).
 	if in.GroupRank == nil && in.PositionID != nil && *in.PositionID != "" {
 		r, err := s.store.PositionLevelOf(ctx, *in.PositionID)
 		if err != nil {
 			return nil, err
 		}
 		in.GroupRank = &r
-		defaulted = true
 	}
 	if in.GroupRank == nil {
 		gid := in.GroupID
@@ -457,7 +457,6 @@ func (s *Service) CreateAs(ctx context.Context, actorID string, in CreateInput) 
 				return nil, err
 			}
 			in.GroupRank = &r
-			defaulted = true
 		}
 	}
 	if v.Limited {
@@ -487,22 +486,17 @@ func (s *Service) CreateAs(ctx context.Context, actorID string, in CreateInput) 
 				unit = in.UnitID
 			}
 			in.UnitID = unit
-			// Peers in the own unit are capped at the viewer's rank; users of the units below are not.
-			if *unit == *v.UnitID && in.GroupRank != nil && *in.GroupRank > v.Rank {
-				if !defaulted {
-					return nil, ErrAboveRank
-				}
-				in.GroupRank = &v.Rank
+			// In the own unit a new user must be below the viewer: a peer could not be managed by them. The
+			// users of the units below are not limited.
+			if *unit == *v.UnitID && in.GroupRank != nil && *in.GroupRank >= v.Rank && v.Rank > 0 {
+				return nil, ErrAboveRank
 			}
 		} else {
 			if in.UnitID != nil {
 				return nil, ErrOutsideUnit
 			}
 			if in.GroupRank != nil && *in.GroupRank > v.Rank {
-				if !defaulted {
-					return nil, ErrAboveRank
-				}
-				in.GroupRank = &v.Rank
+				return nil, ErrAboveRank
 			}
 		}
 	}

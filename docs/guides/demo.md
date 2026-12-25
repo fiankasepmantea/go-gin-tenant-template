@@ -80,7 +80,22 @@ curl -s http://localhost:8080/api/v1/users -H "Authorization: Bearer <access_tok
 
 ## 4b. One organisation with a tree of units
 
-The third demo tenant (`<code>-mabes`, for example `demo-mabes`) is one organisation: Mabes (`1`), Polda Jabar (`123`), Polda Jateng (`124`), Polres Bandung (`12345`), Polrestabes Semarang (`12456`), Polsek Cibiru (`1234567`) and Polsek Banyumanik (`1245678`). Log in as `mabes` to see everyone, as `poldajabar` to see only Jabar, Bandung and Cibiru (not Mabes, not Jateng), and as `polsekcibiru` to see only Cibiru. `anggotacibiru` and `anggotacibiru2` (position Anggota, level 10, group `anggota`, read only) are peers in Polsek Cibiru: each sees the other and neither can change, deactivate, delete or read the history of the other; they do not see the Kapolsek (position Komandan, level 50) of the same unit, nor Polsek Buahbatu (`1234568`, user `polsekbuahbatu`) beside it, and their groups, units and positions screens show only their own branch (see [hierarchy](../hierarchy.md)). The unit codes build the tree; the group `komando` has `user_visibility` `unit`. The `orgadmin` user manages the units. The group `komando` (Mabes, Polda, Polres) may add, edit, delete and import groups below its level (not their permissions), add, edit and delete units and users, import users, units and positions (below the own unit and level), and download the templates, so a commander can use every button of the Users, Groups, Units and Positions screens, and manages the members of the group `anggota` in the units below. The heads of a polsek (`polsekcibiru`, `polsekbuahbatu`, `polsekbanyumanik`, group `kapolsek`) can edit, deactivate, delete and read the history of the members below them but have no add, import or structure buttons; `anggotabuahbatu` is a member of Polsek Buahbatu; the level of a user is the level of the position (the demo creates Komandan 50 and Anggota 10; Manajer 50 and Staf 10 in the first tenant) unless set by hand (0 to 1000, higher is more senior; equal levels are peers). After changing the demo, run `endpoint sync` and `demo seed` again to add the new grants.
+The third demo tenant (`<code>-mabes`, for example `demo-mabes`) is one organisation: Mabes (`1`), Polda Jabar (`123`), Polda Jateng (`124`), Polres Bandung (`12345`), Polrestabes Semarang (`12456`), Polsek Cibiru (`1234567`), Polsek Buahbatu (`1234568`) and Polsek Banyumanik (`1245678`). The unit codes build the tree. Log in as `mabes` to see everyone, as `poldajabar` to see only Jabar, Bandung and Cibiru (not Mabes, not Jateng), and as `polsekcibiru` to see only Cibiru. The `orgadmin` user (group `admin`) manages the units and decides the permissions of every group.
+
+The groups form a ladder; the default level of a group, the level of its position and the level of its users are the same number, and a head manages only the groups below its own level:
+
+| Group (position) | Level | Users | What it can do |
+|---|---|---|---|
+| `komando` (Kapolri) | 100 | `mabes` | every button of Users, Groups, Units and Positions below its level (not the permissions of groups) |
+| `kapolda` (Kapolda) | 90 | `poldajabar`, `poldajateng` | the same, inside its Polda |
+| `wakapolda` (Wakapolda) | 80 | `wakapoldajabar`, `wakapoldajateng` | reads the branch, edits the people below; add, delete and structure buttons are not granted |
+| `kapolres` (Kapolres) | 70 | `polresbandung`, `polrestabes` | like a Polda head, inside its Polres |
+| `wakapolres` (Wakapolres) | 60 | `wakapolresbandung`, `wakapolrestabes` | like a Wakapolda |
+| `kapolsek` (Kapolsek) | 50 | `polsekcibiru`, `polsekbuahbatu`, `polsekbanyumanik` | adds, edits, deactivates, deletes and reads the history of the members below; no import and no structure buttons |
+| `wakapolsek` (Wakapolsek) | 40 | `wakapolsekcibiru`, `wakapolsekbuahbatu`, `wakapolsekbanyumanik` | like a Wakapolda; the Kapolsek manages it |
+| `anggota` (Anggota) | 10 | `anggotacibiru`, `anggotacibiru2`, `anggotabuahbatu` | reads only |
+
+`anggotacibiru` and `anggotacibiru2` are peers in Polsek Cibiru: each sees the other and neither can change, deactivate, delete or read the history of the other; they do not see the Kapolsek of the same unit, nor Polsek Buahbatu beside it, and their groups, units and positions screens show only their own branch (see [hierarchy](../hierarchy.md)). A deputy is below the head of the same unit, so the head can manage it; give a deputy more buttons in Groups → Permissions as the administrator. A level that is not below the level of the person who adds a user is refused, never lowered silently (0 to 1000, higher is more senior; equal levels are peers). After changing the demo, run `endpoint sync` and `demo seed` again to add the new grants.
 
 ## 5. Reset
 

@@ -176,7 +176,7 @@ func TestDemoPlan_CommanderCanUseTheScreens(t *testing.T) {
 	}
 }
 
-// A Kapolsek manages the members below but adds nothing to the structure: no add, import or structure buttons.
+// A Kapolsek adds and manages the members below but changes nothing of the structure: no import or structure buttons.
 func TestDemoPlan_KapolsekManagesMembersOnly(t *testing.T) {
 	org := demoPlan("demo")[2]
 	var kap demoGroup
@@ -185,19 +185,19 @@ func TestDemoPlan_KapolsekManagesMembersOnly(t *testing.T) {
 			kap = g
 		}
 	}
-	if kap.Name == "" || kap.Visibility != group.VisibilityUnit || kap.DefaultRank >= 50 {
+	if kap.Name == "" || kap.Visibility != group.VisibilityUnit || kap.DefaultRank >= 70 {
 		t.Fatalf("the demo needs a kapolsek group that sees by unit, below the commanders: %+v", kap)
 	}
 	have := map[string]bool{}
 	for _, e := range kap.Endpoints {
 		have[e] = true
 	}
-	for _, want := range []string{"PATCH /api/v1/users/:id", "DELETE /api/v1/users/:id", "GET /api/v1/users/:id/transfers"} {
+	for _, want := range []string{"POST /api/v1/users", "PATCH /api/v1/users/:id", "DELETE /api/v1/users/:id", "GET /api/v1/users/:id/transfers"} {
 		if !have[want] {
 			t.Errorf("kapolsek has no grant for %q", want)
 		}
 	}
-	for _, no := range []string{"POST /api/v1/users", "POST /api/v1/users/import", "POST /api/v1/units", "POST /api/v1/positions", "POST /api/v1/groups"} {
+	for _, no := range []string{"POST /api/v1/users/import", "POST /api/v1/units", "POST /api/v1/positions", "POST /api/v1/groups"} {
 		if have[no] {
 			t.Errorf("kapolsek must not have %q", no)
 		}
@@ -235,5 +235,39 @@ func TestDemoPlan_MemberOnlyReads(t *testing.T) {
 	}
 	if peers != 2 {
 		t.Errorf("the demo needs two peers in Polsek Cibiru, found %d", peers)
+	}
+}
+
+// The three numbers called level agree in the organisation demo, and every deputy sits below the head of the same
+// kind: the group of a deputy has a lower default rank than the group of the head, so the head may manage it.
+func TestDemoPlan_LadderIsConsistent(t *testing.T) {
+	org := demoPlan("demo")[2]
+	rank := map[string]int{}
+	for _, g := range org.Groups {
+		if g.Name == "admin" {
+			continue
+		}
+		if g.DefaultRank <= 0 {
+			t.Errorf("group %s needs a default rank for the ladder", g.Name)
+		}
+		for other, r := range rank {
+			if r == g.DefaultRank {
+				t.Errorf("groups %s and %s share the level %d", g.Name, other, r)
+			}
+		}
+		rank[g.Name] = g.DefaultRank
+	}
+	for _, u := range org.Users {
+		if u.Group != "admin" && u.Rank != rank[u.Group] {
+			t.Errorf("user %s has rank %d, the group %s starts at %d", u.Username, u.Rank, u.Group, rank[u.Group])
+		}
+	}
+	for _, pair := range [][2]string{{"kapolda", "wakapolda"}, {"kapolres", "wakapolres"}, {"kapolsek", "wakapolsek"}} {
+		if rank[pair[0]] <= rank[pair[1]] {
+			t.Errorf("%s (%d) must rank above its deputy %s (%d)", pair[0], rank[pair[0]], pair[1], rank[pair[1]])
+		}
+	}
+	if rank["komando"] <= rank["kapolda"] || rank["wakapolda"] <= rank["kapolres"] || rank["wakapolres"] <= rank["kapolsek"] || rank["wakapolsek"] <= rank["anggota"] {
+		t.Errorf("the ladder must run Mabes > Polda > Polres > Polsek > member: %v", rank)
 	}
 }

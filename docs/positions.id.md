@@ -18,6 +18,19 @@ artinya. Dengan position, tangga ditulis sekali, lengkap dengan nama, dan penggu
 - Tidak ada yang bisa memberi level di atas levelnya sendiri.
 - Administrator (grup yang melihat seluruh tenant) tidak dibatasi level.
 
+## Tiga angka bernama level
+
+| Di mana | Nama | Gunanya |
+|---|---|---|
+| Position | `level` | Level sebuah jabatan (Kapolsek 50, Wakil Kapolsek 40). **Saat pengguna diberi position, ia mendapat level ini.** |
+| Grup | `default_rank` | Level awal anggota baru bila tidak memilih position, sekaligus posisi grup di tangga: komandan hanya mengelola grup yang `default_rank`-nya **di bawah** levelnya sendiri. |
+| Pengguna | `group_rank` | Level orang ini sekarang. Disalin saat pengguna dibuat atau berganti position; boleh diisi manual sebagai pengecualian. Semua keputusan (siapa melihat siapa, siapa mengubah siapa) memakai angka ini. |
+
+Jaga agar searah: grup wakil, position "Wakil Kapolsek", dan orangnya harus punya level yang sama, di bawah level
+atasannya. Pengguna baru yang levelnya (dari position, grup, atau ketikan) tidak di bawah level orang yang
+menambahkannya **ditolak**, tidak diturunkan diam-diam: wakil dengan level atasannya adalah rekan setara, dan rekan
+setara hanya bisa dilihat, tidak bisa dikelola.
+
 ## Memilih level
 
 Beri jarak. Pakai kelipatan 10 (Staf 10, Supervisor 30, Manajer 50, Direktur 100), supaya position baru bisa disisipkan di antara
