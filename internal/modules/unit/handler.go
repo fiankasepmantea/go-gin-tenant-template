@@ -7,13 +7,14 @@ import (
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/transport/rest/openapi"
 )
 
-// createInput and updateInput are the only fields a client can set. The code is set once, at creation.
+// createInput and updateInput are the only fields a client can set. A new code also changes the codes below.
 type createInput struct {
 	Code string `json:"code" binding:"required,number,max=30"` // digits only
 	Name string `json:"name" binding:"required,max=150"`
 }
 
 type updateInput struct { // pointers: nil means "not sent"
+	Code *string `json:"code" binding:"omitempty,number,max=30"` // digits only
 	Name *string `json:"name" binding:"omitempty,min=1,max=150"`
 }
 
@@ -36,6 +37,9 @@ func NewHandler(svc *Service, mw ...gin.HandlerFunc) *Handler {
 		},
 		Changes: func(in updateInput) map[string]any {
 			m := map[string]any{}
+			if in.Code != nil {
+				m["code"] = *in.Code
+			}
 			if in.Name != nil {
 				m["name"] = *in.Name
 			}

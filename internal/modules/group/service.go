@@ -27,14 +27,14 @@ type Service struct {
 // NewService creates the service.
 func NewService(store Store) *Service { return &Service{store: store} }
 
-// below tells whether a limited viewer who sees units (a commander) manages the group: its default level is above
+// below tells whether a limited viewer who sees units (a superior) manages the group: its default level is above
 // 0 and under the rank of the viewer. A group without a level (an administrator group, say) is never below anyone,
 // and the own group is never below the viewer: it is the viewer's peer level.
 func below(v scope.Viewer, rank int) bool {
 	return v.ByUnit && rank > 0 && rank < v.Rank
 }
 
-// mayChange is an error unless the group may be changed by the user of the request: only a commander changes
+// mayChange is an error unless the group may be changed by the user of the request: only a superior changes
 // groups, and only those below the own level. The permissions of a group (the rbac module) stay with the users
 // who see the whole tenant.
 func mayChange(v scope.Viewer, g *Group) error {
@@ -48,7 +48,7 @@ func mayChange(v scope.Viewer, g *Group) error {
 }
 
 // Create stores a group. The name is trimmed: the unique index compares names without case, and a name with
-// spaces around it would be a different group that looks the same. A commander adds only a group below their own
+// spaces around it would be a different group that looks the same. A superior adds only a group below their own
 // level, and never one that shows the whole tenant.
 func (s *Service) Create(ctx context.Context, g *Group) error {
 	g.Name = strings.TrimSpace(g.Name)
@@ -69,7 +69,7 @@ func (s *Service) Create(ctx context.Context, g *Group) error {
 	return s.store.Create(ctx, g)
 }
 
-// GetByID reads a group. A limited user sees their own groups and, for a commander, the groups below: any other
+// GetByID reads a group. A limited user sees their own groups and, for a superior, the groups below: any other
 // is reported as not found.
 func (s *Service) GetByID(ctx context.Context, id string) (*Group, error) {
 	g, err := s.store.GetByID(ctx, id)
@@ -85,7 +85,7 @@ func (s *Service) GetByID(ctx context.Context, id string) (*Group, error) {
 }
 
 // List lists the groups. A limited user sees their own groups (the primary one and the extra ones) and, for a
-// commander, the groups below the own level.
+// superior, the groups below the own level.
 func (s *Service) List(ctx context.Context, p core.ListParams) (core.Page[Group], error) {
 	if v, ok := scope.Limit(ctx); ok {
 		switch {
@@ -115,7 +115,7 @@ func (s *Service) List(ctx context.Context, p core.ListParams) (core.Page[Group]
 	return page, nil
 }
 
-// Update changes the given columns (the same trimming as Create). A commander changes only a group below their
+// Update changes the given columns (the same trimming as Create). A superior changes only a group below their
 // own level, keeps it below, and cannot make it show the whole tenant.
 func (s *Service) Update(ctx context.Context, id string, fields map[string]any) error {
 	if v, ok := scope.Limit(ctx); ok {

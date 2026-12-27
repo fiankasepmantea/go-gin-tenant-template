@@ -21,6 +21,11 @@ type Store interface {
 	Delete(ctx context.Context, id string) error
 	CountUsers(ctx context.Context, unitID string) (int64, error)
 	CountBelow(ctx context.Context, code string) (int64, error)
+	// CountPrefix counts the units (the unit itself included) whose code starts with the prefix.
+	CountPrefix(ctx context.Context, prefix string) (int64, error)
+	// RenameCode changes the code of the unit with oldCode and of every unit below it: the part of their code that
+	// is oldCode becomes newCode.
+	RenameCode(ctx context.Context, oldCode, newCode string) error
 }
 
 // Service holds the business rules of units.
@@ -31,8 +36,8 @@ type Service struct {
 // NewService creates the service.
 func NewService(store Store) *Service { return &Service{store: store} }
 
-// Create stores a unit. The code is trimmed and must be digits only; it never changes afterwards, because the
-// tree is made of the codes.
+// Create stores a unit. The code is trimmed and must be digits only. It can be changed later (see Update), and
+// the tree follows, because the tree is made of the codes.
 func (s *Service) Create(ctx context.Context, u *Unit) error {
 	u.Code = strings.TrimSpace(u.Code)
 	u.Name = strings.TrimSpace(u.Name)
@@ -108,11 +113,16 @@ func (s *Service) mayChange(ctx context.Context, u *Unit) error {
 	return nil
 }
 
-// Update changes the given columns. Only the name can change (the handler offers nothing else).
+// Update changes the given columns: the name and the code. A new code changes the code of every unit below too
+// (the codes of the children start with the code of the parent, so the tree moves with it). The new code must not
+// start with the old one or the other way round (that would put the unit under or over itself), must not be the
+// start of another unit's code (that unit would become a child), and a limited user can only choose a code that is
+// still below their own unit.
 func (s *Service) Update(ctx context.Context, id string, fields map[string]any) error {
-	if _, ok := scope.Limit(ctx); ok {
-		u, err := s.store.GetByID(ctx, id)
-		if err != nil {
+	var u *Unit
+	if _, limited := scope.Limit(ctx); limited || fields["code"] != nil {
+		var err error
+		if u, err = s.store.GetByID(ctx, id); err != nil {
 			return err
 		}
 		if err := s.mayChange(ctx, u); err != nil {
@@ -122,7 +132,41 @@ func (s *Service) Update(ctx context.Context, id string, fields map[string]any) 
 	if name, ok := fields["name"].(string); ok {
 		fields["name"] = strings.TrimSpace(name)
 	}
+	if raw, ok := fields["code"]; ok {
+		delete(fields, "code")
+		code, _ := raw.(string)
+		if err := s.changeCode(ctx, u, strings.TrimSpace(code)); err != nil {
+			return err
+		}
+	}
+	if len(fields) == 0 {
+		return nil
+	}
 	return s.store.Update(ctx, id, fields)
+}
+
+// changeCode gives the unit a new code and moves the units below it along. The same code is not a change.
+func (s *Service) changeCode(ctx context.Context, u *Unit, code string) error {
+	if !codeRe.MatchString(code) {
+		return fmt.Errorf("%w: a unit code is 1 to 30 digits", core.ErrInvalidInput)
+	}
+	if code == u.Code {
+		return nil
+	}
+	if strings.HasPrefix(code, u.Code) || strings.HasPrefix(u.Code, code) {
+		return fmt.Errorf("%w: the new code cannot start with the old code or the other way round", core.ErrInvalidInput)
+	}
+	if v, ok := scope.Limit(ctx); ok && !scope.Below(v.UnitCode, code) {
+		return core.ErrForbidden // the unit has to stay below the own unit
+	}
+	taken, err := s.store.CountPrefix(ctx, code)
+	if err != nil {
+		return err
+	}
+	if taken > 0 {
+		return core.ErrConflict // the code is used, or it is the start of the code of another unit
+	}
+	return s.store.RenameCode(ctx, u.Code, code)
 }
 
 // Delete removes a unit that has no users and no units below it. Otherwise core.ErrInUse (409): the users would be

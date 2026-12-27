@@ -1,7 +1,7 @@
 # Positions
 
 A position is a job of your organisation with a **level** from 0 to 1000. A higher level is more senior. The same table serves a
-company (Direktur, Manajer, Supervisor, Staf) and an agency (Komandan, Wakil, Kepala, Anggota).
+company (Direktur, Manajer, Supervisor, Staf) and an agency (Kapolres, Wakapolres, Kapolsek, Anggota).
 
 ## Why
 
@@ -23,7 +23,7 @@ knows what the numbers mean. With positions the ladder is written down once, wit
 | Where | Name | What it is for |
 |---|---|---|
 | Position | `level` | The level of a job (Kapolsek 50, Wakil Kapolsek 40). **When a user gets a position, the user gets this level.** |
-| Group | `default_rank` | The level a new member gets when no position is chosen, and the place of the group in the ladder: a commander manages only the groups whose `default_rank` is **below** their own level. |
+| Group | `default_rank` | The level a new member gets when no position is chosen, and the place of the group in the ladder: a superior manages only the groups whose `default_rank` is **below** their own level. |
 | User | `group_rank` | The level this person has now. It is copied when the user is created or gets another position; it can be set by hand as an exception. Everything (who sees whom, who edits whom) is decided with this number. |
 
 Keep them in step: the group of the deputies, the position "Wakil Kapolsek" and its people should all have the same
@@ -46,7 +46,7 @@ use units (one unit per team) with a group that shows units.
 
 | Method | Body | Notes |
 |---|---|---|
-| `POST` | `{"name":"Manajer","level":50,"description":""}` | the name is unique in the tenant, ignoring case |
+| `POST` | `{"name":"Manajer","level":50,"description":"","unique_per_unit":false}` | the name is unique in the tenant, ignoring case |
 | `PATCH /:id` | any of `name`, `level`, `description` | a new level is written to every user who holds the position |
 | `DELETE /:id` | | 409 while a user holds it |
 
@@ -57,3 +57,7 @@ so a level set by hand stays.
 Give `GET /positions` to everyone who adds users (the form lists the jobs); give the writes only to administrators.
 
 `tenantctl demo seed` creates the positions of the demo tenants.
+
+## One holder per unit
+
+`unique_per_unit` (default `false`) marks a position that only one user of a unit can hold, such as Kapolri, Kapolda, Kapolres or Kapolsek. Deputies (Wakapolsek) and members stay many. It is checked when a user is added, when the position changes and when the user moves to another unit (409, code `position_taken`). Holders that already exist are not removed when the flag is turned on.

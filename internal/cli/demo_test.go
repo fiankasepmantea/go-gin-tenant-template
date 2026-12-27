@@ -144,7 +144,7 @@ func TestDemoPlan_UnitTree(t *testing.T) {
 	}
 }
 
-// The commanders of the organisation demo manage their people and their units from the console: every button of
+// The superiors of the organisation demo manage their people and their units from the console: every button of
 // those screens needs a grant, otherwise it answers "no permission" (a bug that was found by clicking).
 func TestDemoPlan_CommanderCanUseTheScreens(t *testing.T) {
 	var komando demoGroup
@@ -186,7 +186,7 @@ func TestDemoPlan_KapolsekManagesMembersOnly(t *testing.T) {
 		}
 	}
 	if kap.Name == "" || kap.Visibility != group.VisibilityUnit || kap.DefaultRank >= 70 {
-		t.Fatalf("the demo needs a kapolsek group that sees by unit, below the commanders: %+v", kap)
+		t.Fatalf("the demo needs a kapolsek group that sees by unit, below the superiors: %+v", kap)
 	}
 	have := map[string]bool{}
 	for _, e := range kap.Endpoints {
@@ -269,5 +269,42 @@ func TestDemoPlan_LadderIsConsistent(t *testing.T) {
 	}
 	if rank["komando"] <= rank["kapolda"] || rank["wakapolda"] <= rank["kapolres"] || rank["wakapolres"] <= rank["kapolsek"] || rank["wakapolsek"] <= rank["anggota"] {
 		t.Errorf("the ladder must run Mabes > Polda > Polres > Polsek > member: %v", rank)
+	}
+}
+
+// A unit has one head but many deputies: the head positions are unique per unit, the deputies and members are not,
+// and a deputy can add users from the console (the button needs the grant).
+func TestDemoPlan_HeadsAreUniqueDeputiesAreMany(t *testing.T) {
+	org := demoPlan("demo")[2]
+	perUnit := map[string]int{} // unit + group -> holders
+	for _, u := range org.Users {
+		perUnit[u.UnitCode+"/"+u.Group]++
+	}
+	for _, g := range []string{"komando", "kapolda", "kapolres", "kapolsek"} {
+		for key, n := range perUnit {
+			if strings.HasSuffix(key, "/"+g) && n > 1 {
+				t.Errorf("%s has %d holders: a head is one per unit", key, n)
+			}
+		}
+	}
+	if perUnit["1234568/wakapolsek"] < 2 {
+		t.Error("the demo shows many deputies in one unit: Polsek Buahbatu needs two Wakapolsek")
+	}
+	for _, name := range []string{"Kapolri", "Kapolda", "Kapolres", "Kapolsek"} {
+		if !demoHeadPositions[name] {
+			t.Errorf("%s must be unique per unit", name)
+		}
+	}
+	for _, name := range []string{"Wakapolda", "Wakapolres", "Wakapolsek", "Anggota"} {
+		if demoHeadPositions[name] {
+			t.Errorf("%s must not be unique per unit", name)
+		}
+	}
+	have := map[string]bool{}
+	for _, e := range deputyEndpoints() {
+		have[e] = true
+	}
+	if !have["POST /api/v1/users"] || have["DELETE /api/v1/users/:id"] {
+		t.Errorf("a deputy adds users but does not delete them: %v", deputyEndpoints())
 	}
 }

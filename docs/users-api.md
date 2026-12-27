@@ -53,7 +53,7 @@ created with the CLI (`tenantctl user create`).
   outside that answer 404. A user can create users only in the own unit or below (none means the own unit), can move
   a user only to the own unit or below, and cannot remove a user from every unit (403 outside your unit). The group of
   a new user is the group of the creator. The rank cap above applies only to users who end up in the own unit; users
-  of a unit below may have any rank. A user of a unit group can see the users below but change (edit, delete, reset the password of) only those of their own group (403 otherwise), so a commander cannot touch an administrator who sits in a unit below. Import is refused (403). A unit that has users or units below cannot be deleted
+  of a unit below may have any rank. A user of a unit group can see the users below but change (edit, delete, reset the password of) only those of their own group (403 otherwise), so a superior cannot touch an administrator who sits in a unit below. Import is refused (403). A unit that has users or units below cannot be deleted
   (409). A user without a unit sees only themselves. The tree starts at the top unit of the organisation (a ministry
   above it would need shorter codes and is not modelled).
 - **Two roles (extra groups)**: `group_id` is the primary group. `extra_group_ids` (at most 20) gives a person more
@@ -86,3 +86,9 @@ Groups (`/api/v1/groups`) already have full CRUD; the permissions of a group are
 `/api/v1/groups/:id/endpoints` (see `docs/rbac.md`).
 
 To create many users at once from a spreadsheet, see [users-import.md](users-import.md).
+
+## Changes of career
+
+Every change of unit, group, position or level adds a row to the history (`GET /users/:id/transfers`) with `kind`: `transfer` (unit or group changed), `promotion` or `demotion` (level up or down) and `position` (only the position changed), the names before and after (`from_*`/`to_*` for unit, group, position) and the levels (`from_rank`, `to_rank`), and `changed_by_name`. A user below can never be given a level equal to or above the level of the one who changes them (403, code `above_rank`). The default page size of every list is 10.
+
+`PATCH /units/:id` also accepts `code`: digits only, not related by prefix to another unit (400), not already used (409); the codes of the units below follow the change.

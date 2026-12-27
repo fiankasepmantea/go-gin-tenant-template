@@ -10,7 +10,7 @@ Users who see the whole tenant (the group has visibility `tenant`, for example t
 
 ## Users
 
-| Action | A user who sees the own group | A user who sees units (a commander) |
+| Action | A user who sees the own group | A user who sees units (a superior) |
 |---|---|---|
 | See | the group, up to the own level | the own unit up to the own level, and every unit below |
 | Edit, deactivate, delete, set a password, read the history | users of the group with a **lower** level | users of the own group in a unit **below**, and in the own unit with a **lower** level |
@@ -51,14 +51,14 @@ refuses the whole file (`dry_run=true` only checks).
 | Units | `GET /units/import/template` | `POST /units/import` | `code, name` |
 | Positions | `GET /positions/import/template` | `POST /positions/import` | `name, level`; optional `description` |
 
-A commander imports users into the own group and the groups below it, from the own unit down, units below the own
+A superior imports users into the own group and the groups below it, from the own unit down, units below the own
 unit, positions below the own level and groups below the own level. Grant the endpoints per group like any other
 (`endpoint sync`, then the permissions screen).
 
-## Groups below a commander
+## Groups below a superior
 
-A group is **below** a commander when its default level is above 0 and under the commander's own level. A group
-without a level (an administrator group) is never below anyone. A commander:
+A group is **below** a superior when its default level is above 0 and under the superior's own level. A group
+without a level (an administrator group) is never below anyone. A superior:
 
 - sees the own groups and the groups below, and nothing else;
 - adds, changes, deletes and imports groups below, but never one at the own level or above, and never one that
@@ -75,7 +75,7 @@ users, import, or change the structure: the screens hide those buttons.
 
 ## Demo
 
-`demo seed` creates the organisation `demo-mabes` with the groups `komando` (commanders), `kapolsek` (heads of a
+`demo seed` creates the organisation `demo-mabes` with the groups `komando` (superiors), `kapolsek` (heads of a
 lowest unit: manage the members, add nothing) and `anggota` (read only),
 and two peers `anggotacibiru` (A) and `anggotacibiru2` (B) in Polsek Cibiru, plus Polsek Buahbatu beside it. Sign in
 as A: B is listed but cannot be changed; Buahbatu does not appear in the units; groups and positions show only what

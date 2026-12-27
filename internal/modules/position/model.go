@@ -19,6 +19,9 @@ type Position struct {
 	Name        string `gorm:"column:name" json:"name"`
 	Level       int    `gorm:"column:level" json:"level"`
 	Description string `gorm:"column:description" json:"description"`
+	// UniquePerUnit: only one user of a unit can hold the position (the head of a unit: Kapolri, Kapolda, Kapolres,
+	// Kapolsek). A position without it, like a deputy, has any number of holders.
+	UniquePerUnit bool `gorm:"column:unique_per_unit" json:"unique_per_unit"`
 	// CanManage tells whether the user who asked may edit or delete the position (only a tenant-wide user, or a
 	// level below the own one). It is filled for lists and single reads; it is not a column.
 	CanManage bool           `gorm:"-" json:"can_manage"`

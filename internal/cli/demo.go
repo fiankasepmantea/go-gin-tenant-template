@@ -45,6 +45,10 @@ type demoTenant struct {
 	Positions  []demoPosition
 }
 
+// demoHeadPositions are the positions with one holder per unit (the head of a unit); the deputies and the members
+// of a unit are many.
+var demoHeadPositions = map[string]bool{"Kapolri": true, "Kapolda": true, "Kapolres": true, "Kapolsek": true}
+
 // The routes of the users module that the limited demo groups may call.
 const (
 	routeUsers     = "/api/v1/users"
@@ -113,7 +117,7 @@ func demoPlan(code string) []demoTenant {
 			Code: code + "-mabes", Name: "Demo Organisation",
 			Groups: []demoGroup{
 				{Name: "admin", Description: "Full access, including the units", Visibility: group.VisibilityTenant, All: true},
-				// The ladder of the groups, highest first. A commander manages only the groups below the own level, so a
+				// The ladder of the groups, highest first. A superior manages only the groups below the own level, so a
 				// deputy always sits one step under the head of the same unit.
 				{Name: "komando", Description: "Mabes: sees the own unit and every unit below, never above or beside", Visibility: group.VisibilityUnit, DefaultRank: 100,
 					Endpoints: commanderEndpoints()},
@@ -162,6 +166,8 @@ func demoPlan(code string) []demoTenant {
 				{"anggotacibiru2", "Anggota Polsek Cibiru (B)", "anggota", 10, "1234567"},
 				{"polsekbuahbatu", "Kapolsek Buahbatu", "kapolsek", 50, "1234568"},
 				{"wakapolsekbuahbatu", "Wakapolsek Buahbatu", "wakapolsek", 40, "1234568"},
+				// a unit has one head but may have many deputies
+				{"wakapolsekbuahbatu2", "Wakapolsek Buahbatu (2)", "wakapolsek", 40, "1234568"},
 				{"anggotabuahbatu", "Anggota Polsek Buahbatu", "anggota", 10, "1234568"},
 				{"polsekbanyumanik", "Kapolsek Banyumanik", "kapolsek", 50, "1245678"},
 				{"wakapolsekbanyumanik", "Wakapolsek Banyumanik", "wakapolsek", 40, "1245678"},
@@ -174,7 +180,7 @@ func demoPlan(code string) []demoTenant {
 				{"Kapolres", 70, "Head of a Polres", []string{"polresbandung", "polrestabes"}},
 				{"Wakapolres", 60, "Deputy of a Polres, below the Kapolres", []string{"wakapolresbandung", "wakapolrestabes"}},
 				{"Kapolsek", 50, "Head of a Polsek", []string{"polsekcibiru", "polsekbuahbatu", "polsekbanyumanik"}},
-				{"Wakapolsek", 40, "Deputy of a Polsek, below the Kapolsek", []string{"wakapolsekcibiru", "wakapolsekbuahbatu", "wakapolsekbanyumanik"}},
+				{"Wakapolsek", 40, "Deputy of a Polsek, below the Kapolsek", []string{"wakapolsekcibiru", "wakapolsekbuahbatu", "wakapolsekbuahbatu2", "wakapolsekbanyumanik"}},
 				{"Anggota", 10, "Member of a unit: reads only, sees the own branch of the tree", []string{"anggotacibiru", "anggotacibiru2", "anggotabuahbatu"}},
 			},
 		},
@@ -185,13 +191,13 @@ func demoPlan(code string) []demoTenant {
 // units and positions, without the permissions of the groups (the job of the administrator).
 func commanderEndpoints() []string {
 	return []string{"GET " + routeUsers, "GET " + routeUserByID, "POST " + routeUsers, "PATCH " + routeUserByID,
-		// deleting stays inside what the commander sees and manages (the own group, the own unit and below)
+		// deleting stays inside what the superior sees and manages (the own group, the own unit and below)
 		"DELETE " + routeUserByID,
 		// the groups below the own level: read, add, change, delete and import (their permissions stay with the
 		// administrator); the lists also feed the pickers of the user form
 		"GET " + routeGroups, "POST " + routeGroups, "PATCH " + routeGroupByID, "DELETE " + routeGroupByID,
 		"GET " + routeGroupsTemplate, "POST " + routeGroupsImport, "GET " + routePositions,
-		// the commanders build their own tree of units and bulk-import their people
+		// the superiors build their own tree of units and bulk-import their people
 		"GET " + routeUnits, "GET " + routeUnitByID, "POST " + routeUnits, "PATCH " + routeUnitByID, "DELETE " + routeUnitByID,
 		"POST " + routeImport, "GET " + routeImportTemplate,
 		// units and positions: the lists are limited to the own branch and the own level, and the screens
@@ -202,10 +208,11 @@ func commanderEndpoints() []string {
 		"GET " + routeTransfers, "PUT " + routeAvatar, "DELETE " + routeAvatar}
 }
 
-// deputyEndpoints are the grants of a deputy: reads the own branch and edits the people below; adds and deletes
-// nothing. The head of the unit decides more by granting more to this group in Groups → Permissions.
+// deputyEndpoints are the grants of a deputy: reads the own branch, adds users below the own level and edits the
+// people below; deletes nothing. The head of the unit decides more by granting more to this group in
+// Groups → Permissions.
 func deputyEndpoints() []string {
-	return []string{"GET " + routeUsers, "GET " + routeUserByID, "PATCH " + routeUserByID,
+	return []string{"GET " + routeUsers, "GET " + routeUserByID, "POST " + routeUsers, "PATCH " + routeUserByID,
 		"GET " + routeGroups, "GET " + routeUnits, "GET " + routeUnitByID, "GET " + routePositions, "GET " + routePositionByID,
 		"GET " + routeTransfers, "PUT " + routeAvatar}
 }
@@ -229,6 +236,9 @@ func (p *Provisioner) SeedDemo(ctx context.Context, code, plainPassword string, 
 				err = p.SetPositionDescription(ctx, t.Code, ps.Name, ps.Description)
 			}
 			if err != nil {
+				return fmt.Errorf("position %s/%s: %w", t.Code, ps.Name, err)
+			}
+			if err := p.SetPositionUnique(ctx, t.Code, ps.Name, demoHeadPositions[ps.Name]); err != nil {
 				return fmt.Errorf("position %s/%s: %w", t.Code, ps.Name, err)
 			}
 		}

@@ -29,9 +29,12 @@ var (
 // below it (the group has user_visibility "unit"), and the request would put a user somewhere else.
 var ErrOutsideUnit = errors.New("user: outside your unit")
 
-// ErrAboveRank: the user making the request may only give a level below their own (a commander, in the own unit)
+// ErrAboveRank: the user making the request may only give a level below their own (a superior, in the own unit)
 // or up to their own (a member of a group that shows its own members).
 var ErrAboveRank = errors.New("user: rank above your own")
+
+// ErrPositionTaken: the position allows one holder per unit and another user of the unit already holds it.
+var ErrPositionTaken = errors.New("user: position already taken in this unit")
 
 // visibilityTenant is the value of groups.user_visibility that shows every user of the tenant.
 // The other allowed values are "group" (migration 000014) and "unit" (migration 000016).
@@ -47,7 +50,7 @@ type Viewer struct {
 	// GroupIDs are all groups of the viewer: the primary one and the extra ones.
 	GroupIDs []string
 	// LowerGroupIDs (ByUnit only) are the groups below the viewer: a default level above 0 and under the rank of the
-	// viewer. A commander works with the users of their own group and of these groups, never with a wider one.
+	// viewer. A superior works with the users of their own group and of these groups, never with a wider one.
 	LowerGroupIDs []string
 	Rank          int  // rank of the viewer in the group
 	Limited       bool // true: only the users of GroupID with a rank up to Rank (and the viewer) are visible
@@ -110,7 +113,7 @@ func sameGroupSet(requested []string, current []GroupRef) bool {
 }
 
 // mayUseGroup tells whether a limited viewer may work with the users of a group (see them managed, add users to
-// it, move users into it): the own group, and for a commander also the groups below.
+// it, move users into it): the own group, and for a superior also the groups below.
 func (v Viewer) mayUseGroup(id string) bool {
 	if v.GroupID != nil && *v.GroupID == id {
 		return true
@@ -141,7 +144,7 @@ func (v Viewer) seesByUnit(u *User) bool {
 // and never someone above.
 //   - A viewer whose group shows units manages the users of their own group and of the groups below it (see
 //     mayUseGroup) in the units below their own unit, and the users of their own unit with a lower level.
-//     Otherwise a commander could reset the password of an administrator who sits in a unit below.
+//     Otherwise a superior could reset the password of an administrator who sits in a unit below.
 //   - A viewer whose group shows its own members manages the members with a lower level.
 //
 // Everybody may change themselves (the rules for what they may change are in Update).
@@ -207,7 +210,7 @@ func (v Viewer) restrict(in []core.Filter) []core.Filter {
 
 // restrictByUnit is the unit version of restrict: a condition that keeps the viewer, the users of the own unit
 // with a rank up to the viewer's, and every user of a unit below. The condition is added with AND, so the filters
-// of the client (a group, a unit, a rank) only narrow the list further and are kept: a commander can ask for "the
+// of the client (a group, a unit, a rank) only narrow the list further and are kept: a superior can ask for "the
 // users of this group" or "of this unit below me". Only user_id is dropped, as the fallback below decides it.
 // A viewer without a unit sees only themselves.
 func (v Viewer) restrictByUnit(ctx context.Context, p core.ListParams) (core.ListParams, error) {
@@ -249,6 +252,9 @@ type Store interface {
 	UnitCodeOf(ctx context.Context, unitID string) (string, error)
 	// PositionLevelOf is the level of a position of the tenant (core.ErrInvalidInput when it does not exist).
 	PositionLevelOf(ctx context.Context, positionID string) (int, error)
+	// PositionTaken tells whether the position has one holder per unit and another user (not exceptUserID) of the
+	// unit already holds it.
+	PositionTaken(ctx context.Context, positionID, unitID, exceptUserID string) (bool, error)
 	// DefaultRankOf is the rank a new user of the group starts with (0 for an unknown group).
 	DefaultRankOf(ctx context.Context, groupID string) (int, error)
 	// RecordTransfer stores one move of a user; ListTransfers lists them, newest first.
@@ -467,6 +473,10 @@ func (s *Service) CreateAs(ctx context.Context, actorID string, in CreateInput) 
 		if len(in.ExtraGroupIDs) > 0 {
 			return nil, ErrOutsideGroup
 		}
+		// The group of a new user is one below the viewer's own: the own group is the group of the peers.
+		if v.ByUnit && in.GroupID != nil && v.GroupID != nil && *in.GroupID == *v.GroupID {
+			return nil, ErrAboveRank
+		}
 		if in.GroupID == nil {
 			in.GroupID = v.GroupID
 		}
@@ -486,9 +496,9 @@ func (s *Service) CreateAs(ctx context.Context, actorID string, in CreateInput) 
 				unit = in.UnitID
 			}
 			in.UnitID = unit
-			// In the own unit a new user must be below the viewer: a peer could not be managed by them. The
-			// users of the units below are not limited.
-			if *unit == *v.UnitID && in.GroupRank != nil && *in.GroupRank >= v.Rank && v.Rank > 0 {
+			// A new user is always below the viewer, in the own unit and in the units below: a peer, or someone
+			// above, could not be managed by them.
+			if in.GroupRank != nil && *in.GroupRank >= v.Rank && v.Rank > 0 {
 				return nil, ErrAboveRank
 			}
 		} else {
@@ -517,6 +527,9 @@ func (s *Service) SetPasswordAs(ctx context.Context, actorID, id, plain string) 
 
 // Create checks the password policy, hashes the password and stores the user.
 func (s *Service) Create(ctx context.Context, in CreateInput) (*User, error) {
+	if err := s.checkPositionFree(ctx, in.PositionID, in.UnitID, ""); err != nil {
+		return nil, err
+	}
 	hash, err := s.hashNew(in.Password)
 	if err != nil {
 		return nil, err
@@ -543,6 +556,22 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*User, error) {
 		}
 	}
 	return u, nil
+}
+
+// checkPositionFree is ErrPositionTaken when the position has one holder per unit and another user of the unit
+// already holds it. Nothing to check without a position or without a unit.
+func (s *Service) checkPositionFree(ctx context.Context, positionID, unitID *string, exceptUserID string) error {
+	if positionID == nil || *positionID == "" || unitID == nil || *unitID == "" {
+		return nil
+	}
+	taken, err := s.store.PositionTaken(ctx, *positionID, *unitID, exceptUserID)
+	if err != nil {
+		return err
+	}
+	if taken {
+		return ErrPositionTaken
+	}
+	return nil
 }
 
 // Update changes the given fields. Deactivating a user ends their sessions; the caller (actorID) cannot
@@ -579,6 +608,10 @@ func (s *Service) Update(ctx context.Context, actorID, id string, ch Changes) (*
 		if ch.GroupID != nil && !sameGroup(*ch.GroupID, target.GroupID) && !v.mayUseGroup(*ch.GroupID) {
 			return nil, ErrOutsideGroup
 		}
+		// A user is moved to a group below the viewer's own, never to the own group (the group of the peers).
+		if v.ByUnit && ch.GroupID != nil && !sameGroup(*ch.GroupID, target.GroupID) && v.GroupID != nil && *ch.GroupID == *v.GroupID {
+			return nil, ErrAboveRank
+		}
 		if v.ByUnit {
 			if err := s.checkUnitChange(ctx, v, target, ch); err != nil {
 				return nil, err
@@ -594,10 +627,14 @@ func (s *Service) Update(ctx context.Context, actorID, id string, ch Changes) (*
 			}
 		}
 	}
-	// A change of unit or group is written to the history of the user, so the old state is read first.
+	// A change of unit, group, position or level is written to the history of the user, so the old state is read
+	// first.
 	var before *User
-	if ch.UnitID != nil || ch.GroupID != nil {
+	if ch.UnitID != nil || ch.GroupID != nil || ch.PositionID != nil || ch.GroupRank != nil {
 		if before, err = s.store.GetByID(ctx, id); err != nil {
+			return nil, err
+		}
+		if err := s.checkPositionChange(ctx, before, ch); err != nil {
 			return nil, err
 		}
 	}
@@ -671,6 +708,31 @@ func (s *Service) Update(ctx context.Context, actorID, id string, ch Changes) (*
 	return after, nil
 }
 
+// checkPositionChange is ErrPositionTaken when the change leaves the user in a unit with a position of one holder
+// per unit that another user of the unit already has. Only a change of the position or of the unit is checked.
+func (s *Service) checkPositionChange(ctx context.Context, before *User, ch Changes) error {
+	if ch.PositionID == nil && ch.UnitID == nil {
+		return nil
+	}
+	position, unit := before.PositionID, before.UnitID
+	if ch.PositionID != nil {
+		position = ch.PositionID
+		if *ch.PositionID == "" {
+			position = nil
+		}
+	}
+	if ch.UnitID != nil {
+		unit = ch.UnitID
+		if *ch.UnitID == "" {
+			unit = nil
+		}
+	}
+	if sameID(position, before.PositionID) && sameID(unit, before.UnitID) {
+		return nil
+	}
+	return s.checkPositionFree(ctx, position, unit, before.ID)
+}
+
 // levelFromPosition gives a user who gets another position the level of that position, unless the request sets the
 // level itself. A form sends the position back unchanged on every save: that is not a change, so a level set by
 // hand stays.
@@ -707,6 +769,16 @@ func (s *Service) checkUnitChange(ctx context.Context, v Viewer, target *User, c
 		}
 		return nil
 	}
+	// Nobody is given a level at or above the viewer's own, in the own unit or below it. The viewer keeps their
+	// own level when they save their own profile.
+	rank := target.GroupRank
+	if ch.GroupRank != nil {
+		rank = *ch.GroupRank
+	}
+	tooHigh := rank > v.Rank || (target.ID != v.UserID && rank >= v.Rank)
+	if ch.GroupRank != nil && tooHigh {
+		return ErrAboveRank
+	}
 	result := target.UnitID
 	if ch.UnitID != nil && !sameUnit(*ch.UnitID, target.UnitID) {
 		if *ch.UnitID == "" {
@@ -721,11 +793,7 @@ func (s *Service) checkUnitChange(ctx context.Context, v Viewer, target *User, c
 		}
 		result = ch.UnitID
 	}
-	rank := target.GroupRank
-	if ch.GroupRank != nil {
-		rank = *ch.GroupRank
-	}
-	if result != nil && *result == *v.UnitID && rank > v.Rank {
+	if result != nil && *result == *v.UnitID && tooHigh {
 		return ErrAboveRank
 	}
 	return nil

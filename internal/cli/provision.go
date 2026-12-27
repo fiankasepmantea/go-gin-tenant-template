@@ -659,6 +659,30 @@ func (p *Provisioner) SetPositionDescription(ctx context.Context, tenantCode, na
 	})
 }
 
+// SetPositionUnique sets whether the position with the given name has one holder per unit (used by the demo, also
+// when it runs again on a tenant whose positions exist).
+func (p *Provisioner) SetPositionUnique(ctx context.Context, tenantCode, name string, unique bool) error {
+	ctx, err := p.tenantByCode(ctx, tenantCode)
+	if err != nil {
+		return err
+	}
+	return p.tx(ctx, auth.LevelTenant, func(ctx context.Context) error {
+		conn, err := p.pos.Conn(ctx)
+		if err != nil {
+			return err
+		}
+		res := conn.Model(&position.Position{}).Where("lower(name) = lower(?)", strings.TrimSpace(name)).
+			Update("unique_per_unit", unique)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return fmt.Errorf("position %q does not exist in this tenant", name)
+		}
+		return nil
+	})
+}
+
 // SetUserPosition gives a user of the tenant the position with the given name, and the level of the position.
 func (p *Provisioner) SetUserPosition(ctx context.Context, tenantCode, username, positionName string) error {
 	ctx, err := p.tenantByCode(ctx, tenantCode)

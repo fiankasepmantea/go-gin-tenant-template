@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/core"
+	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/scope"
 )
 
 type fakeStore struct {
@@ -16,6 +17,8 @@ type fakeStore struct {
 	unit    *Unit
 	users   int64
 	below   int64
+	prefix  int64    // what CountPrefix returns
+	renamed []string // old and new code of RenameCode, when it was called
 }
 
 func (f *fakeStore) Create(_ context.Context, e *Unit) error { f.created = e; return nil }
@@ -33,9 +36,14 @@ func (f *fakeStore) Update(_ context.Context, _ string, fields map[string]any) e
 	f.changed = fields
 	return nil
 }
-func (f *fakeStore) Delete(context.Context, string) error              { f.deleted = true; return nil }
-func (f *fakeStore) CountUsers(context.Context, string) (int64, error) { return f.users, nil }
-func (f *fakeStore) CountBelow(context.Context, string) (int64, error) { return f.below, nil }
+func (f *fakeStore) Delete(context.Context, string) error               { f.deleted = true; return nil }
+func (f *fakeStore) CountUsers(context.Context, string) (int64, error)  { return f.users, nil }
+func (f *fakeStore) CountBelow(context.Context, string) (int64, error)  { return f.below, nil }
+func (f *fakeStore) CountPrefix(context.Context, string) (int64, error) { return f.prefix, nil }
+func (f *fakeStore) RenameCode(_ context.Context, oldCode, newCode string) error {
+	f.renamed = []string{oldCode, newCode}
+	return nil
+}
 
 func TestService_Create(t *testing.T) {
 	ctx := context.Background()
@@ -104,4 +112,57 @@ func TestService_Delete(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A unit can get a new code: the units below follow (the store renames them in one statement), the new code must
+// stay free and apart from the old one, and a limited user keeps the unit below their own.
+func TestService_UpdateCode(t *testing.T) {
+	ctx := context.Background()
+	polda := scope.With(ctx, scope.Viewer{UserID: "p", Limited: true, UnitCode: "123"})
+	tests := []struct {
+		name    string
+		ctx     context.Context
+		code    string
+		prefix  int64
+		want    error
+		renamed []string
+	}{
+		{"fix a typo of the last digit", ctx, "1234569", 0, nil, []string{"1234568", "1234569"}},
+		{"trimmed", ctx, " 1234569 ", 0, nil, []string{"1234568", "1234569"}},
+		{"the same code is not a change", ctx, "1234568", 0, nil, nil},
+		{"letters", ctx, "12a", 0, core.ErrInvalidInput, nil},
+		{"empty", ctx, " ", 0, core.ErrInvalidInput, nil},
+		{"under itself", ctx, "12345681", 0, core.ErrInvalidInput, nil},
+		{"over itself", ctx, "123456", 0, core.ErrInvalidInput, nil},
+		{"taken, or the start of another code", ctx, "1234569", 1, core.ErrConflict, nil},
+		{"a limited user keeps it below the own unit", polda, "1244568", 0, core.ErrForbidden, nil},
+		{"a limited user may rename below", polda, "1239999", 0, nil, []string{"1234568", "1239999"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeStore{unit: &Unit{Code: "1234568"}, prefix: tc.prefix}
+			fields := map[string]any{"code": tc.code}
+			err := NewService(f).Update(tc.ctx, "id", fields)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("err = %v, want %v", err, tc.want)
+			}
+			if len(f.renamed) != len(tc.renamed) || (len(tc.renamed) == 2 && (f.renamed[0] != tc.renamed[0] || f.renamed[1] != tc.renamed[1])) {
+				t.Errorf("renamed = %v, want %v", f.renamed, tc.renamed)
+			}
+			if f.changed != nil {
+				t.Errorf("only the code was sent, the other columns stay: %v", f.changed)
+			}
+		})
+	}
+
+	t.Run("the name and the code together", func(t *testing.T) {
+		f := &fakeStore{unit: &Unit{Code: "1234568"}}
+		err := NewService(f).Update(ctx, "id", map[string]any{"code": "1234569", "name": " Polsek Baru "})
+		if err != nil || f.changed["name"] != "Polsek Baru" || len(f.renamed) != 2 {
+			t.Errorf("err = %v, changed = %v, renamed = %v", err, f.changed, f.renamed)
+		}
+		if _, still := f.changed["code"]; still {
+			t.Error("the code is changed by RenameCode, not by the plain update")
+		}
+	})
 }

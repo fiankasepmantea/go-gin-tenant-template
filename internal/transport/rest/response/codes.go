@@ -14,9 +14,11 @@ const (
 	CodeTokenExpired        Code = "token_expired"         // 401: access token expired; refresh it
 	CodeForbidden           Code = "forbidden"             // 403: authenticated, but not allowed
 	CodeTenantSuspended     Code = "tenant_suspended"      // 403: right credentials, but the organisation is suspended or its contract ended
+	CodeAboveRank           Code = "above_rank"            // 403: the level (or group) given is not below the level of the user making the request
 	CodeNotFound            Code = "not_found"             // 404: no such record or route (also for other tenants' records)
 	CodeMethodNotAllowed    Code = "method_not_allowed"    // 405
 	CodeConflict            Code = "conflict"              // 409: the record already exists
+	CodePositionTaken       Code = "position_taken"        // 409: a position with one holder per unit already has its holder in that unit
 	CodePayloadTooLarge     Code = "payload_too_large"     // 413
 	CodeValidationFailed    Code = "validation_failed"     // 422: well-formed, but a field value is not acceptable
 	CodeRateLimited         Code = "rate_limited"          // 429
@@ -32,9 +34,11 @@ var statusOf = map[Code]int{
 	CodeTokenExpired:        http.StatusUnauthorized,
 	CodeForbidden:           http.StatusForbidden,
 	CodeTenantSuspended:     http.StatusForbidden,
+	CodeAboveRank:           http.StatusForbidden,
 	CodeNotFound:            http.StatusNotFound,
 	CodeMethodNotAllowed:    http.StatusMethodNotAllowed,
 	CodeConflict:            http.StatusConflict,
+	CodePositionTaken:       http.StatusConflict,
 	CodePayloadTooLarge:     http.StatusRequestEntityTooLarge,
 	CodeValidationFailed:    http.StatusUnprocessableEntity,
 	CodeRateLimited:         http.StatusTooManyRequests,
@@ -50,9 +54,11 @@ var defaultMessage = map[Code]string{
 	CodeTokenExpired:        "The access token has expired.",
 	CodeForbidden:           "You are not allowed to access this resource.",
 	CodeTenantSuspended:     "The subscription of this organisation has ended. Contact the administrator of your organisation.",
+	CodeAboveRank:           "The level must be below your own level.",
 	CodeNotFound:            "The requested resource was not found.",
 	CodeMethodNotAllowed:    "This method is not allowed for the resource.",
 	CodeConflict:            "The record already exists.",
+	CodePositionTaken:       "This position has one holder per unit and the unit already has it.",
 	CodePayloadTooLarge:     "The request body is too large.",
 	CodeValidationFailed:    "One or more fields are not valid.",
 	CodeRateLimited:         "Too many requests. Please try again later.",

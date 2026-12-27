@@ -1,7 +1,7 @@
 # Position
 
 Position adalah pekerjaan di organisasi Anda dengan **level** 0 sampai 1000. Makin tinggi level, makin senior. Tabel yang sama
-melayani perusahaan (Direktur, Manajer, Supervisor, Staf) dan instansi (Komandan, Wakil, Kepala, Anggota).
+melayani perusahaan (Direktur, Manajer, Supervisor, Staf) dan instansi (Kapolres, Wakapolres, Kapolsek, Anggota).
 
 ## Kenapa
 
@@ -23,7 +23,7 @@ artinya. Dengan position, tangga ditulis sekali, lengkap dengan nama, dan penggu
 | Di mana | Nama | Gunanya |
 |---|---|---|
 | Position | `level` | Level sebuah jabatan (Kapolsek 50, Wakil Kapolsek 40). **Saat pengguna diberi position, ia mendapat level ini.** |
-| Grup | `default_rank` | Level awal anggota baru bila tidak memilih position, sekaligus posisi grup di tangga: komandan hanya mengelola grup yang `default_rank`-nya **di bawah** levelnya sendiri. |
+| Grup | `default_rank` | Level awal anggota baru bila tidak memilih position, sekaligus posisi grup di tangga: atasan hanya mengelola grup yang `default_rank`-nya **di bawah** levelnya sendiri. |
 | Pengguna | `group_rank` | Level orang ini sekarang. Disalin saat pengguna dibuat atau berganti position; boleh diisi manual sebagai pengecualian. Semua keputusan (siapa melihat siapa, siapa mengubah siapa) memakai angka ini. |
 
 Jaga agar searah: grup wakil, position "Wakil Kapolsek", dan orangnya harus punya level yang sama, di bawah level
@@ -57,3 +57,7 @@ apa-apa, sehingga level yang diatur manual tetap.
 Beri `GET /positions` ke semua yang menambah pengguna (formulir menampilkan daftar position); beri izin tulis hanya ke administrator.
 
 `tenantctl demo seed` membuat position untuk tenant demo.
+
+## Satu pemegang per satuan
+
+`unique_per_unit` (bawaan `false`) menandai position yang hanya boleh dipegang satu pengguna dalam satu satuan, misalnya Kapolri, Kapolda, Kapolres atau Kapolsek. Wakil (Wakapolsek) dan anggota tetap boleh banyak. Dicek saat pengguna ditambah, saat position berubah, dan saat pengguna dimutasi ke satuan lain (409, kode `position_taken`). Pemegang yang sudah ada tidak dihapus saat flag dinyalakan.

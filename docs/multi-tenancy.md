@@ -15,7 +15,7 @@ The code is in `internal/platform/tenant` and `internal/platform/auth`.
 
 ## Standard table columns
 
-`{table}_id` (UUID v7), `{table}_unique` (identity, absolute ordering), `tenant_id`, `created_at`, `updated_at`, `deleted_at`.
+`{table}_id` (UUID v7), `{table}_unique` (identity, absolute ordering), `tenant_id`, `created_at`, `updated_at`, `deleted_at`. The columns of a table read in that order: the keys first, the other columns in the middle, the three timestamps last (migration 23 rebuilt the older tables to match).
 
 - Unique constraint = *partial index* `WHERE deleted_at IS NULL`, starting with `tenant_id`, e.g. `(tenant_id, username)`.
 - `tenant_id` is the first column in every index.

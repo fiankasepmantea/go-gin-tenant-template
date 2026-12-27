@@ -29,7 +29,7 @@ type Viewer struct {
 	GroupIDs []string
 	// UnitCode is the code of the unit of the user; "" means no unit.
 	UnitCode string
-	// ByUnit is true when the widest group of the user shows units (a commander) instead of only its own members.
+	// ByUnit is true when the widest group of the user shows units (a superior) instead of only its own members.
 	ByUnit bool
 }
 

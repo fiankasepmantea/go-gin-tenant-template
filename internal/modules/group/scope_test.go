@@ -33,7 +33,7 @@ func newGroupsStore() groupsStore {
 	}}
 }
 
-// A member (group visibility, not a commander) sees only the own groups and changes no group.
+// A member (group visibility, not a superior) sees only the own groups and changes no group.
 func TestService_MemberSeesOnlyOwnGroups(t *testing.T) {
 	member := scope.With(context.Background(), scope.Viewer{UserID: "a", Limited: true, Rank: 10, GroupIDs: []string{"anggota", "g2"}})
 	nobody := scope.With(context.Background(), scope.Viewer{UserID: "b", Limited: true})
@@ -83,7 +83,7 @@ func TestService_MemberSeesOnlyOwnGroups(t *testing.T) {
 	}
 }
 
-// A commander (level 50, group komando) sees the own group and the groups below, and manages only those below.
+// A superior (level 50, group komando) sees the own group and the groups below, and manages only those below.
 func TestService_CommanderManagesGroupsBelow(t *testing.T) {
 	cmd := scope.With(context.Background(), scope.Viewer{UserID: "m", Limited: true, ByUnit: true, Rank: 50, GroupIDs: []string{"komando"}})
 	st := newGroupsStore()

@@ -128,7 +128,7 @@ type Sort struct {
 // column at all is a decision for the caller (the HTTP layer keeps a whitelist per resource).
 type ListParams struct {
 	Page    int // starts at 1
-	PerPage int // default 20, maximum 100
+	PerPage int // default 10, maximum 100
 
 	Filters []Filter
 	// Conditions are extra raw conditions, combined with AND. Server code only, see Condition.
@@ -148,7 +148,7 @@ func (p ListParams) normalize() (limit, offset int) {
 		p.Page = 1
 	}
 	if p.PerPage < 1 {
-		p.PerPage = 20
+		p.PerPage = 10
 	}
 	if p.PerPage > 100 {
 		p.PerPage = 100
