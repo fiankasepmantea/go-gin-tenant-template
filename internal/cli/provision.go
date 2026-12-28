@@ -237,6 +237,18 @@ func (p *Provisioner) CreateTenantUser(ctx context.Context, tenantCode, username
 
 	ctx = tenantctx.WithID(ctx, t.ID)
 	err = p.tx(ctx, auth.LevelTenant, func(ctx context.Context) error {
+		// Look first: a user that exists is a normal answer for a command that runs again (the demo), and a failed
+		// INSERT would only fill the log with an error that is not one.
+		if _, err := p.users.FindByLogin(ctx, username); err == nil {
+			return ErrAlreadyExists
+		} else if !errors.Is(err, core.ErrNotFound) {
+			return err
+		}
+		if _, err := p.users.FindByLogin(ctx, email); err == nil {
+			return ErrAlreadyExists
+		} else if !errors.Is(err, core.ErrNotFound) {
+			return err
+		}
 		return p.users.Create(ctx, u) // fills tenant_id and level from the context
 	})
 	if err != nil {
