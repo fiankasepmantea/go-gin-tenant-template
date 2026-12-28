@@ -659,9 +659,9 @@ func (p *Provisioner) SetPositionDescription(ctx context.Context, tenantCode, na
 	})
 }
 
-// SetPositionUnique sets whether the position with the given name has one holder per unit (used by the demo, also
-// when it runs again on a tenant whose positions exist).
-func (p *Provisioner) SetPositionUnique(ctx context.Context, tenantCode, name string, unique bool) error {
+// SetPositionMax sets the most holders per unit of the position with the given name, 0 for no limit (used by the
+// demo, also when it runs again on a tenant whose positions exist).
+func (p *Provisioner) SetPositionMax(ctx context.Context, tenantCode, name string, most int) error {
 	ctx, err := p.tenantByCode(ctx, tenantCode)
 	if err != nil {
 		return err
@@ -672,7 +672,7 @@ func (p *Provisioner) SetPositionUnique(ctx context.Context, tenantCode, name st
 			return err
 		}
 		res := conn.Model(&position.Position{}).Where("lower(name) = lower(?)", strings.TrimSpace(name)).
-			Update("unique_per_unit", unique)
+			Update("max_per_unit", most)
 		if res.Error != nil {
 			return res.Error
 		}

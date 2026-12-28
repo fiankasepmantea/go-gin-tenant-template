@@ -29,11 +29,18 @@ var (
 // below it (the group has user_visibility "unit"), and the request would put a user somewhere else.
 var ErrOutsideUnit = errors.New("user: outside your unit")
 
+// ErrUseCareerAction: a user without the full rights cannot change the unit, group, position or level with the
+// plain edit; Transfer, Promote and Demote are separate permissions (POST /users/:id/transfer, /promote, /demote).
+var ErrUseCareerAction = errors.New("user: moving or changing the level is a separate action")
+
+// ErrWrongDirection: a promotion must lead to a higher level and a demotion to a lower one.
+var ErrWrongDirection = errors.New("user: the new level is not in the direction of the action")
+
 // ErrAboveRank: the user making the request may only give a level below their own (a superior, in the own unit)
 // or up to their own (a member of a group that shows its own members).
 var ErrAboveRank = errors.New("user: rank above your own")
 
-// ErrPositionTaken: the position allows one holder per unit and another user of the unit already holds it.
+// ErrPositionTaken: the position has a limit of holders per unit and the unit already has that many.
 var ErrPositionTaken = errors.New("user: position already taken in this unit")
 
 // visibilityTenant is the value of groups.user_visibility that shows every user of the tenant.
@@ -252,8 +259,8 @@ type Store interface {
 	UnitCodeOf(ctx context.Context, unitID string) (string, error)
 	// PositionLevelOf is the level of a position of the tenant (core.ErrInvalidInput when it does not exist).
 	PositionLevelOf(ctx context.Context, positionID string) (int, error)
-	// PositionTaken tells whether the position has one holder per unit and another user (not exceptUserID) of the
-	// unit already holds it.
+	// PositionTaken tells whether the position has a limit of holders per unit and the unit already has that many
+	// (not counting exceptUserID).
 	PositionTaken(ctx context.Context, positionID, unitID, exceptUserID string) (bool, error)
 	// DefaultRankOf is the rank a new user of the group starts with (0 for an unknown group).
 	DefaultRankOf(ctx context.Context, groupID string) (int, error)
@@ -558,8 +565,8 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*User, error) {
 	return u, nil
 }
 
-// checkPositionFree is ErrPositionTaken when the position has one holder per unit and another user of the unit
-// already holds it. Nothing to check without a position or without a unit.
+// checkPositionFree is ErrPositionTaken when the position has a limit of holders per unit and the unit already
+// has that many (not counting exceptUserID). Nothing to check without a position or without a unit.
 func (s *Service) checkPositionFree(ctx context.Context, positionID, unitID *string, exceptUserID string) error {
 	if positionID == nil || *positionID == "" || unitID == nil || *unitID == "" {
 		return nil
@@ -572,6 +579,70 @@ func (s *Service) checkPositionFree(ctx context.Context, positionID, unitID *str
 		return ErrPositionTaken
 	}
 	return nil
+}
+
+// UpdateProfile is Update for the plain edit (PATCH /users/:id). A user with limits cannot change the unit, group,
+// position or level this way: that is Transfer, Promote or Demote, each its own permission. Values that are sent
+// back unchanged (forms do that) are not a change.
+func (s *Service) UpdateProfile(ctx context.Context, actorID, id string, ch Changes) (*User, error) {
+	v, err := s.store.ViewerOf(ctx, actorID)
+	if err != nil {
+		return nil, err
+	}
+	if !v.Limited || (ch.UnitID == nil && ch.GroupID == nil && ch.PositionID == nil && ch.GroupRank == nil) {
+		return s.Update(ctx, actorID, id, ch)
+	}
+	target, err := s.store.GetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if !v.sees(target) {
+		return nil, core.ErrNotFound
+	}
+	if ch.UnitID != nil && !sameUnit(*ch.UnitID, target.UnitID) ||
+		ch.GroupID != nil && !sameGroup(*ch.GroupID, target.GroupID) ||
+		ch.PositionID != nil && !sameID(positionOrNil(*ch.PositionID), target.PositionID) ||
+		ch.GroupRank != nil && *ch.GroupRank != target.GroupRank {
+		return nil, ErrUseCareerAction
+	}
+	ch.UnitID, ch.GroupID, ch.PositionID, ch.GroupRank = nil, nil, nil, nil
+	return s.Update(ctx, actorID, id, ch)
+}
+
+func positionOrNil(id string) *string {
+	if id == "" {
+		return nil
+	}
+	return &id
+}
+
+// Move is the action Transfer: another unit and/or group. Nothing else changes (the level stays).
+func (s *Service) Move(ctx context.Context, actorID, id string, unitID, groupID *string) (*User, error) {
+	if unitID == nil && groupID == nil {
+		return nil, core.ErrInvalidInput
+	}
+	return s.Update(ctx, actorID, id, Changes{UnitID: unitID, GroupID: groupID})
+}
+
+// ChangeLevel is the action Promote (up true) or Demote: a new position whose level is above, or below, the level
+// the user has now; the level of the user follows the position. groupID is optional (the group that goes with the
+// new level).
+func (s *Service) ChangeLevel(ctx context.Context, actorID, id, positionID string, groupID *string, up bool) (*User, error) {
+	if positionID == "" {
+		return nil, core.ErrInvalidInput
+	}
+	target, err := s.store.GetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	level, err := s.store.PositionLevelOf(ctx, positionID)
+	if err != nil {
+		return nil, err
+	}
+	if up && level <= target.GroupRank || !up && level >= target.GroupRank {
+		return nil, ErrWrongDirection
+	}
+	return s.Update(ctx, actorID, id, Changes{PositionID: &positionID, GroupID: groupID})
 }
 
 // Update changes the given fields. Deactivating a user ends their sessions; the caller (actorID) cannot

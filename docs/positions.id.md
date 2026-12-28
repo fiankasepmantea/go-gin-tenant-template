@@ -58,6 +58,6 @@ Beri `GET /positions` ke semua yang menambah pengguna (formulir menampilkan daft
 
 `tenantctl demo seed` membuat position untuk tenant demo.
 
-## Satu pemegang per satuan
+## Pemegang per satuan
 
-`unique_per_unit` (bawaan `false`) menandai position yang hanya boleh dipegang satu pengguna dalam satu satuan, misalnya Kapolri, Kapolda, Kapolres atau Kapolsek. Wakil (Wakapolsek) dan anggota tetap boleh banyak. Dicek saat pengguna ditambah, saat position berubah, dan saat pengguna dimutasi ke satuan lain (409, kode `position_taken`). Pemegang yang sudah ada tidak dihapus saat flag dinyalakan.
+`max_per_unit` (bawaan `0`, tanpa batas) adalah jumlah terbanyak pengguna dalam satu satuan yang boleh memegang position: `1` untuk kepala satuan (Kapolri, Kapolda, Kapolres, Kapolsek), `2` untuk "wakil paling banyak dua" (Wakapolres), `0` untuk anggota. Dicek saat pengguna ditambah, saat position berubah (juga lewat Naik jabatan atau Turun jabatan) dan saat pengguna dimutasi ke satuan lain (409, kode `position_taken`). Pemegang yang sudah ada tidak dihapus saat batas diisi.

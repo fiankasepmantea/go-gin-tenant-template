@@ -272,7 +272,7 @@ func TestDemoPlan_LadderIsConsistent(t *testing.T) {
 	}
 }
 
-// A unit has one head but many deputies: the head positions are unique per unit, the deputies and members are not,
+// A unit has one head but many deputies: the heads are one per unit, the deputies at most two, the members unlimited,
 // and a deputy can add users from the console (the button needs the grant).
 func TestDemoPlan_HeadsAreUniqueDeputiesAreMany(t *testing.T) {
 	org := demoPlan("demo")[2]
@@ -290,14 +290,14 @@ func TestDemoPlan_HeadsAreUniqueDeputiesAreMany(t *testing.T) {
 	if perUnit["1234568/wakapolsek"] < 2 {
 		t.Error("the demo shows many deputies in one unit: Polsek Buahbatu needs two Wakapolsek")
 	}
-	for _, name := range []string{"Kapolri", "Kapolda", "Kapolres", "Kapolsek"} {
-		if !demoHeadPositions[name] {
-			t.Errorf("%s must be unique per unit", name)
+	for name, want := range map[string]int{"Kapolri": 1, "Kapolda": 1, "Kapolres": 1, "Kapolsek": 1, "Wakapolda": 2, "Wakapolres": 2, "Wakapolsek": 2, "Anggota": 0} {
+		if demoMaxPerUnit[name] != want {
+			t.Errorf("%s: at most %d per unit, the demo says %d", name, want, demoMaxPerUnit[name])
 		}
 	}
-	for _, name := range []string{"Wakapolda", "Wakapolres", "Wakapolsek", "Anggota"} {
-		if demoHeadPositions[name] {
-			t.Errorf("%s must not be unique per unit", name)
+	for key, n := range perUnit {
+		if strings.HasSuffix(key, "/wakapolsek") && n > demoMaxPerUnit["Wakapolsek"] {
+			t.Errorf("%s has %d deputies, the limit is %d", key, n, demoMaxPerUnit["Wakapolsek"])
 		}
 	}
 	have := map[string]bool{}
@@ -306,5 +306,33 @@ func TestDemoPlan_HeadsAreUniqueDeputiesAreMany(t *testing.T) {
 	}
 	if !have["POST /api/v1/users"] || have["DELETE /api/v1/users/:id"] {
 		t.Errorf("a deputy adds users but does not delete them: %v", deputyEndpoints())
+	}
+}
+
+// Only the heads of units that have units below them (Mabes, Polda, Polres) move people and change levels: a Polsek
+// and the deputies have no grant for Transfer, Promote or Demote.
+func TestDemoPlan_OnlyHeadsMoveAndChangeLevels(t *testing.T) {
+	grants := map[string]bool{}
+	for _, g := range demoPlan("demo")[2].Groups {
+		has := map[string]bool{}
+		for _, e := range g.Endpoints {
+			has[e] = true
+		}
+		all := has["POST "+routeTransfer] && has["POST "+routePromote] && has["POST "+routeDemote]
+		none := !has["POST "+routeTransfer] && !has["POST "+routePromote] && !has["POST "+routeDemote]
+		if !all && !none {
+			t.Errorf("%s has some of the three actions only", g.Name)
+		}
+		grants[g.Name] = all
+	}
+	for _, name := range []string{"komando", "kapolda", "kapolres"} {
+		if !grants[name] {
+			t.Errorf("%s must be able to transfer, promote and demote", name)
+		}
+	}
+	for _, name := range []string{"wakapolda", "wakapolres", "kapolsek", "wakapolsek", "anggota"} {
+		if grants[name] {
+			t.Errorf("%s must not transfer, promote or demote", name)
+		}
 	}
 }

@@ -45,9 +45,10 @@ type demoTenant struct {
 	Positions  []demoPosition
 }
 
-// demoHeadPositions are the positions with one holder per unit (the head of a unit); the deputies and the members
-// of a unit are many.
-var demoHeadPositions = map[string]bool{"Kapolri": true, "Kapolda": true, "Kapolres": true, "Kapolsek": true}
+// demoMaxPerUnit is the most holders of a position in one unit: one head, at most two deputies. A position that is
+// not listed (a member) has no limit.
+var demoMaxPerUnit = map[string]int{"Kapolri": 1, "Kapolda": 1, "Kapolres": 1, "Kapolsek": 1,
+	"Wakapolda": 2, "Wakapolres": 2, "Wakapolsek": 2}
 
 // The routes of the users module that the limited demo groups may call.
 const (
@@ -71,6 +72,9 @@ const (
 
 	routeTransfers = "/api/v1/users/:id/transfers"
 	routeAvatar    = "/api/v1/users/:id/avatar"
+	routeTransfer  = "/api/v1/users/:id/transfer"
+	routePromote   = "/api/v1/users/:id/promote"
+	routeDemote    = "/api/v1/users/:id/demote"
 )
 
 // demoPlan is what `demo seed` creates for the tenant code: a main tenant with an administrator and two limited
@@ -205,7 +209,9 @@ func commanderEndpoints() []string {
 		"GET " + routeUnitsTemplate, "POST " + routeUnitsImport, "GET " + routePositionsTemplate, "POST " + routePositionsImport,
 		"POST " + routePositions, "PATCH " + routePositionByID, "DELETE " + routePositionByID, "GET " + routePositionByID,
 		// the history of moves and the picture of the users they manage
-		"GET " + routeTransfers, "PUT " + routeAvatar, "DELETE " + routeAvatar}
+		"GET " + routeTransfers, "PUT " + routeAvatar, "DELETE " + routeAvatar,
+		// only the heads of units that have units below them (Mabes, Polda, Polres) move people and change levels
+		"POST " + routeTransfer, "POST " + routePromote, "POST " + routeDemote}
 }
 
 // deputyEndpoints are the grants of a deputy: reads the own branch, adds users below the own level and edits the
@@ -238,7 +244,7 @@ func (p *Provisioner) SeedDemo(ctx context.Context, code, plainPassword string, 
 			if err != nil {
 				return fmt.Errorf("position %s/%s: %w", t.Code, ps.Name, err)
 			}
-			if err := p.SetPositionUnique(ctx, t.Code, ps.Name, demoHeadPositions[ps.Name]); err != nil {
+			if err := p.SetPositionMax(ctx, t.Code, ps.Name, demoMaxPerUnit[ps.Name]); err != nil {
 				return fmt.Errorf("position %s/%s: %w", t.Code, ps.Name, err)
 			}
 		}

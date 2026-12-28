@@ -1304,3 +1304,94 @@ func TestViewer_MayChangeAcrossGroups(t *testing.T) {
 		t.Error("a member works with the own group only")
 	}
 }
+
+// The plain edit does not move anyone for a user with limits: Transfer, Promote and Demote are permissions of their
+// own. The values that a form sends back unchanged are not a change.
+func TestService_UpdateProfile(t *testing.T) {
+	ctx := context.Background()
+	newLimited := func() (*Service, *fakeStore) {
+		s, st, _ := newSvc()
+		st.viewer = Viewer{UserID: "me", Limited: true, GroupID: strp("g1"), Rank: 50}
+		st.users = map[string]*User{"me": {ID: "me", GroupID: strp("g1"), UnitID: strp("u1"), PositionID: strp("p1"), GroupRank: 50}}
+		return s, st
+	}
+	for name, ch := range map[string]Changes{
+		"another group":    {GroupID: strp("g2")},
+		"another unit":     {UnitID: strp("u2")},
+		"another position": {PositionID: strp("p2")},
+		"another level":    {GroupRank: intp(40)},
+		"no unit":          {UnitID: strp("")},
+	} {
+		s, _ := newLimited()
+		if _, err := s.UpdateProfile(ctx, "me", "me", ch); !errors.Is(err, ErrUseCareerAction) {
+			t.Errorf("%s: err = %v, want ErrUseCareerAction", name, err)
+		}
+	}
+	t.Run("the same values sent back are not a change", func(t *testing.T) {
+		s, st := newLimited()
+		ch := Changes{Name: strp("Me"), GroupID: strp("g1"), UnitID: strp("u1"), PositionID: strp("p1"), GroupRank: intp(50)}
+		if _, err := s.UpdateProfile(ctx, "me", "me", ch); err != nil {
+			t.Fatal(err)
+		}
+		if len(st.changed) != 1 || st.changed["name"] != "Me" {
+			t.Errorf("only the name is written, got %v", st.changed)
+		}
+	})
+	t.Run("a user with every right is not limited", func(t *testing.T) {
+		s, st, _ := newSvc()
+		st.users = map[string]*User{"u1": {ID: "u1", GroupID: strp("g1")}}
+		if _, err := s.UpdateProfile(ctx, "admin", "u1", Changes{GroupID: strp("g2")}); err != nil || st.changed["group_id"] != "g2" {
+			t.Errorf("err = %v, changed = %v", err, st.changed)
+		}
+	})
+}
+
+func TestService_MoveAndChangeLevel(t *testing.T) {
+	ctx := context.Background()
+	setup := func() (*Service, *fakeStore) {
+		s, st, _ := newSvc()
+		st.users = map[string]*User{"u1": {ID: "u1", GroupRank: 20}}
+		st.positions = map[string]int{"p-up": 50, "p-down": 10, "p-same": 20}
+		return s, st
+	}
+	t.Run("a move needs a unit or a group and writes only those", func(t *testing.T) {
+		s, st := setup()
+		if _, err := s.Move(ctx, "admin", "u1", nil, nil); !errors.Is(err, core.ErrInvalidInput) {
+			t.Errorf("nothing to move: %v", err)
+		}
+		if _, err := s.Move(ctx, "admin", "u1", strp("u2"), nil); err != nil {
+			t.Fatal(err)
+		}
+		if len(st.changed) != 1 || st.changed["unit_id"] != "u2" {
+			t.Errorf("changed = %v", st.changed)
+		}
+	})
+	for _, tc := range []struct {
+		name     string
+		position string
+		up       bool
+		err      error
+	}{
+		{"promote to a higher level", "p-up", true, nil},
+		{"promote to a lower level", "p-down", true, ErrWrongDirection},
+		{"promote to the same level", "p-same", true, ErrWrongDirection},
+		{"demote to a lower level", "p-down", false, nil},
+		{"demote to a higher level", "p-up", false, ErrWrongDirection},
+		{"demote to the same level", "p-same", false, ErrWrongDirection},
+		{"no position", "", true, core.ErrInvalidInput},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, st := setup()
+			_, err := s.ChangeLevel(ctx, "admin", "u1", tc.position, nil, tc.up)
+			if !errors.Is(err, tc.err) {
+				t.Fatalf("err = %v, want %v", err, tc.err)
+			}
+			if tc.err == nil && st.changed["position_id"] != tc.position {
+				t.Errorf("changed = %v", st.changed)
+			}
+			if tc.err != nil && st.changed != nil {
+				t.Errorf("nothing is written on an error, got %v", st.changed)
+			}
+		})
+	}
+}

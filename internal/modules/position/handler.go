@@ -11,15 +11,15 @@ type createInput struct {
 	Name        string `json:"name" binding:"required,max=100"`
 	Level       int    `json:"level" binding:"min=0,max=1000"` // higher is more senior
 	Description string `json:"description" binding:"max=300"`
-	// UniquePerUnit: one holder per unit (the head of a unit); false: any number (a deputy, a member).
-	UniquePerUnit bool `json:"unique_per_unit"`
+	// MaxPerUnit: the most holders in one unit (1 for the head of a unit); 0: no limit (a member).
+	MaxPerUnit int `json:"max_per_unit" binding:"min=0,max=1000"`
 }
 
 type updateInput struct { // pointers: nil means "not sent"
-	Name          *string `json:"name" binding:"omitempty,min=1,max=100"`
-	Level         *int    `json:"level" binding:"omitempty,min=0,max=1000"`
-	Description   *string `json:"description" binding:"omitempty,max=300"`
-	UniquePerUnit *bool   `json:"unique_per_unit"`
+	Name        *string `json:"name" binding:"omitempty,min=1,max=100"`
+	Level       *int    `json:"level" binding:"omitempty,min=0,max=1000"`
+	Description *string `json:"description" binding:"omitempty,max=300"`
+	MaxPerUnit  *int    `json:"max_per_unit" binding:"omitempty,min=0,max=1000"`
 }
 
 // Handler serves /positions with the standard endpoints of crud.Handler. Reading is safe to give to everyone who
@@ -37,7 +37,7 @@ func NewHandler(svc *Service, mw ...gin.HandlerFunc) *Handler {
 		Contains:   []string{"name"},
 		Sortable:   []string{"level", "name", "created_at"},
 		Build: func(in createInput) *Position {
-			return &Position{Name: in.Name, Level: in.Level, Description: in.Description, UniquePerUnit: in.UniquePerUnit}
+			return &Position{Name: in.Name, Level: in.Level, Description: in.Description, MaxPerUnit: in.MaxPerUnit}
 		},
 		Changes: func(in updateInput) map[string]any {
 			m := map[string]any{}
@@ -50,8 +50,8 @@ func NewHandler(svc *Service, mw ...gin.HandlerFunc) *Handler {
 			if in.Description != nil {
 				m["description"] = *in.Description
 			}
-			if in.UniquePerUnit != nil {
-				m["unique_per_unit"] = *in.UniquePerUnit
+			if in.MaxPerUnit != nil {
+				m["max_per_unit"] = *in.MaxPerUnit
 			}
 			return m
 		},

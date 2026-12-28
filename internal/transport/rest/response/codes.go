@@ -18,7 +18,7 @@ const (
 	CodeNotFound            Code = "not_found"             // 404: no such record or route (also for other tenants' records)
 	CodeMethodNotAllowed    Code = "method_not_allowed"    // 405
 	CodeConflict            Code = "conflict"              // 409: the record already exists
-	CodePositionTaken       Code = "position_taken"        // 409: a position with one holder per unit already has its holder in that unit
+	CodePositionTaken       Code = "position_taken"        // 409: a position with a limit of holders per unit already has that many in that unit
 	CodePayloadTooLarge     Code = "payload_too_large"     // 413
 	CodeValidationFailed    Code = "validation_failed"     // 422: well-formed, but a field value is not acceptable
 	CodeRateLimited         Code = "rate_limited"          // 429
@@ -58,7 +58,7 @@ var defaultMessage = map[Code]string{
 	CodeNotFound:            "The requested resource was not found.",
 	CodeMethodNotAllowed:    "This method is not allowed for the resource.",
 	CodeConflict:            "The record already exists.",
-	CodePositionTaken:       "This position has one holder per unit and the unit already has it.",
+	CodePositionTaken:       "The unit already has the most users this position allows.",
 	CodePayloadTooLarge:     "The request body is too large.",
 	CodeValidationFailed:    "One or more fields are not valid.",
 	CodeRateLimited:         "Too many requests. Please try again later.",

@@ -40,7 +40,7 @@ Error:
 | `forbidden` | 403 | Authenticated but not allowed (also: a platform token on a tenant resource) |
 | `tenant_suspended` | 403 | Login only: the username and password are right, but the organisation is suspended or its contract has ended |
 | `above_rank` | 403 | A user, group or position was given a level (or a group) that is not below the level of the person making the request |
-| `position_taken` | 409 | The position allows one holder per unit and that unit already has its holder |
+| `position_taken` | 409 | The position has a limit of holders per unit and that unit already has that many |
 | `not_found` | 404 | No such record or route. A record of another tenant is also `not_found` |
 | `method_not_allowed` | 405 | |
 | `conflict` | 409 | The record already exists (unique constraint) |

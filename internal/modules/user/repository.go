@@ -497,23 +497,33 @@ func (r *Repository) RecordTransfer(ctx context.Context, t *Transfer) error {
 	return nil
 }
 
-// PositionTaken tells whether the position has one holder per unit (positions.unique_per_unit) and another active
-// user of the unit, not exceptUserID, already holds it. A position that does not exist is not taken.
+// PositionTaken tells whether the position has a limit per unit (positions.max_per_unit above 0) and the unit
+// already has that many holders, not counting exceptUserID. A position that does not exist or has no limit is not
+// taken.
 func (r *Repository) PositionTaken(ctx context.Context, positionID, unitID, exceptUserID string) (bool, error) {
 	tid, ok := tenant.IDFrom(ctx)
 	if !ok {
 		return false, core.ErrNoTenant
 	}
+	var most int
+	err := database.From(ctx, r.db).Table("positions").
+		Where("tenant_id = ? AND position_id = ? AND deleted_at IS NULL", tid, positionID).
+		Select("max_per_unit").Scan(&most).Error
+	if err != nil {
+		return false, fmt.Errorf("users: read the limit of a position: %w", err)
+	}
+	if most <= 0 {
+		return false, nil
+	}
 	var n int64
-	err := database.From(ctx, r.db).Table("positions AS p").
-		Joins("JOIN users u ON u.tenant_id = p.tenant_id AND u.position_id = p.position_id").
-		Where("p.tenant_id = ? AND p.position_id = ? AND p.deleted_at IS NULL AND p.unique_per_unit", tid, positionID).
-		Where("u.unit_id = ? AND u.deleted_at IS NULL AND u.user_id::text <> ?", unitID, exceptUserID).
+	err = database.From(ctx, r.db).Table("users").
+		Where("tenant_id = ? AND position_id = ? AND unit_id = ? AND deleted_at IS NULL AND user_id::text <> ?",
+			tid, positionID, unitID, exceptUserID).
 		Count(&n).Error
 	if err != nil {
-		return false, fmt.Errorf("users: check the holder of a position: %w", err)
+		return false, fmt.Errorf("users: count the holders of a position: %w", err)
 	}
-	return n > 0, nil
+	return n >= int64(most), nil
 }
 
 // ListTransfers lists the changes of a user, newest first (at most 200), with the name of who made each one.

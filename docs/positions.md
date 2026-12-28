@@ -46,7 +46,7 @@ use units (one unit per team) with a group that shows units.
 
 | Method | Body | Notes |
 |---|---|---|
-| `POST` | `{"name":"Manajer","level":50,"description":"","unique_per_unit":false}` | the name is unique in the tenant, ignoring case |
+| `POST` | `{"name":"Manajer","level":50,"description":"","max_per_unit":0}` | the name is unique in the tenant, ignoring case |
 | `PATCH /:id` | any of `name`, `level`, `description` | a new level is written to every user who holds the position |
 | `DELETE /:id` | | 409 while a user holds it |
 
@@ -58,6 +58,6 @@ Give `GET /positions` to everyone who adds users (the form lists the jobs); give
 
 `tenantctl demo seed` creates the positions of the demo tenants.
 
-## One holder per unit
+## Holders per unit
 
-`unique_per_unit` (default `false`) marks a position that only one user of a unit can hold, such as Kapolri, Kapolda, Kapolres or Kapolsek. Deputies (Wakapolsek) and members stay many. It is checked when a user is added, when the position changes and when the user moves to another unit (409, code `position_taken`). Holders that already exist are not removed when the flag is turned on.
+`max_per_unit` (default `0`, no limit) is the most users of one unit that can hold the position: `1` for the head of a unit (Kapolri, Kapolda, Kapolres, Kapolsek), `2` for "at most two deputies" (Wakapolres), `0` for a member. It is checked when a user is added, when the position changes (also by Promote or Demote) and when the user is moved into another unit (409, code `position_taken`). Holders that already exist are not removed when the limit is set.
