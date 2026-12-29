@@ -131,3 +131,19 @@ To send mail through a provider API (SES, Resend, ...) or to deliver the token a
 
 - gRPC `AuthService` (Validate/Authorize) using the same RBAC service.
 - A way to reset the password of a user from the CLI (use `forgot` for now).
+
+## One-time codes (OTP)
+
+A user can have a WhatsApp number (`users.phone`, E.164 such as `+6281234567890`; `0812...` is accepted and converted)
+next to the e-mail address. A one-time code of 6 digits goes to one of them. It works once, expires after `OTP_TTL`
+(10 minutes), a new code replaces the older one, five wrong tries kill it, and only its hash is stored.
+
+| Flow | Endpoints (under `/api/v1/auth`) |
+|---|---|
+| Forgot password | `POST /password/otp/request` `{tenant_code?, identifier, channel}` (always `202`), then `POST /password/otp/reset` `{tenant_code?, identifier, code, new_password}` (`204`); `/platform/...` for platform admins |
+| Change password | `POST /password/change/otp` `{channel}` (signed in), then `POST /password/change` with the extra field `otp`; the code is required only when `OTP_REQUIRE_ON_PASSWORD_CHANGE=true` |
+| Change e-mail or number | `POST /account/contact/otp` `{channel, contact}` sends the code to the NEW address or number, then `PUT /account/contact` `{channel, contact, code}` (`204`); `409 conflict` when another user has it |
+
+`channel` is `email` or `whatsapp`. The forgot request answers the same whether or not the account exists, or has that
+channel. Delivery: e-mail through SMTP, WhatsApp through the webhook in `WHATSAPP_WEBHOOK_URL` (see the operator guide).
+Every completed reset is written to `password_changes` with kind `reset`, like the link flow.

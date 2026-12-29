@@ -30,6 +30,7 @@ import (
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/ratelimit"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/storage"
 	tenantctx "github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/tenant"
+	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/whatsapp"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/transport/rest"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/transport/rest/openapi"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/version"
@@ -247,13 +248,34 @@ func newAccount(cfg *config.Config, log *slog.Logger, db *gorm.DB, router *datab
 	if err != nil {
 		return nil, err
 	}
+	// One-time codes: e-mail always (the log mailer without SMTP), WhatsApp when a webhook is configured. Without
+	// a webhook the code is only logged outside production, so a developer can read it.
+	var wa whatsapp.Sender
+	if cfg.OTP.WhatsAppURL != "" {
+		w, err := whatsapp.NewWebhook(whatsapp.Config{
+			URL: cfg.OTP.WhatsAppURL, Token: cfg.OTP.WhatsAppToken, AuthHeader: cfg.OTP.WhatsAppHeader, AuthScheme: cfg.OTP.WhatsAppScheme,
+		})
+		if err != nil {
+			return nil, err
+		}
+		wa = w
+	} else if !cfg.IsProduction() {
+		wa = whatsapp.LogSender{Log: log, ShowBody: true}
+	}
+	otpSender, err := session.NewOTPNotifier(m, wa, cfg.Password.AppName)
+	if err != nil {
+		return nil, err
+	}
 	return session.NewAccount(session.AccountDeps{
-		Tx:       router.InTenantTx,
-		Tenants:  tenant.NewRepository(db),
-		Users:    user.NewRepository(db),
-		Tokens:   session.NewRepository(db),
-		Resets:   session.NewResetRepository(db),
-		Changes:  session.NewChangeRepository(db),
+		Tx:        router.InTenantTx,
+		Tenants:   tenant.NewRepository(db),
+		Users:     user.NewRepository(db),
+		Tokens:    session.NewRepository(db),
+		Resets:    session.NewResetRepository(db),
+		Changes:   session.NewChangeRepository(db),
+		OTPs:      session.NewOTPRepository(db),
+		OTPSender: otpSender, OTPTTL: cfg.OTP.TTL, RequireOTPOnChange: cfg.OTP.RequireOnChange,
+		Contacts: user.NewRepository(db),
 		Hasher:   hasher,
 		Notifier: notifier,
 		Limiter:  limiter,

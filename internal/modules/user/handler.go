@@ -16,6 +16,7 @@ import (
 type createInput struct {
 	Username  string  `json:"username" binding:"required,min=3,max=64"`
 	Email     string  `json:"email" binding:"required,email,max=254"`
+	Phone     string  `json:"phone" binding:"max=32"` // WhatsApp number; 0812... or +62812...; saved as +62812...
 	Name      string  `json:"name" binding:"required,max=100"`
 	Password  string  `json:"password" binding:"required"`
 	GroupID   *string `json:"group_id" binding:"omitempty,uuid"`
@@ -31,6 +32,7 @@ type createInput struct {
 
 type updateInput struct { // pointers: nil means "not sent"
 	Email     *string `json:"email" binding:"omitempty,email,max=254"`
+	Phone     *string `json:"phone" binding:"omitempty,max=32"` // "" removes the number
 	Name      *string `json:"name" binding:"omitempty,min=1,max=100"`
 	GroupID   *string `json:"group_id" binding:"omitempty,uuid|eq="` // "" removes the user from the group
 	GroupRank *int    `json:"group_rank" binding:"omitempty,min=0,max=1000"`
@@ -302,6 +304,11 @@ func failUser(c *gin.Context, err error) {
 		})
 	case errors.Is(err, ErrPositionTaken):
 		response.Abort(c, response.CodePositionTaken, "The unit already has the most users this position allows.")
+	case errors.Is(err, ErrInvalidPhone):
+		response.Fail(c, &response.Error{
+			Code: response.CodeValidationFailed, Message: "The WhatsApp number is not valid.",
+			Details: []response.FieldError{{Field: "phone", Rule: "phone"}},
+		})
 	case errors.Is(err, ErrWeakPassword):
 		rule, msg := "min", "The password is too short."
 		if errors.Is(err, password.ErrTooLong) {

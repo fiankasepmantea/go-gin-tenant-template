@@ -12,6 +12,7 @@ import (
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/scope"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/password"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/tenant"
+	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/whatsapp"
 )
 
 var (
@@ -283,6 +284,7 @@ type Hasher interface {
 type CreateInput struct {
 	Username  string
 	Email     string
+	Phone     string // WhatsApp number in any common form; stored as +62...
 	Name      string
 	Password  string
 	GroupID   *string // nil: no group
@@ -299,6 +301,7 @@ type CreateInput struct {
 // group and the unit.
 type Changes struct {
 	Email     *string
+	Phone     *string // "" removes the number
 	Name      *string
 	GroupID   *string
 	GroupRank *int
@@ -553,9 +556,14 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*User, error) {
 	if err != nil {
 		return nil, err
 	}
+	phone, err := normalizePhone(in.Phone)
+	if err != nil {
+		return nil, err
+	}
 	u := &User{
 		Username:     strings.TrimSpace(in.Username),
 		Email:        strings.TrimSpace(in.Email),
+		Phone:        phone,
 		Name:         strings.TrimSpace(in.Name),
 		PasswordHash: hash,
 		GroupID:      in.GroupID,
@@ -734,6 +742,13 @@ func (s *Service) update(ctx context.Context, actorID, id string, ch Changes, ki
 	fields := map[string]any{}
 	if ch.Email != nil {
 		fields["email"] = strings.TrimSpace(*ch.Email)
+	}
+	if ch.Phone != nil {
+		p, err := normalizePhone(*ch.Phone)
+		if err != nil {
+			return nil, err
+		}
+		fields["phone"] = p
 	}
 	if ch.Name != nil {
 		fields["name"] = strings.TrimSpace(*ch.Name)
@@ -958,4 +973,19 @@ func (s *Service) ScopeOf(ctx context.Context, actorID string) (scope.Viewer, er
 		UnitCode: v.UnitCode,
 		ByUnit:   v.ByUnit,
 	}, nil
+}
+
+// ErrInvalidPhone is returned for a WhatsApp number that cannot be turned into E.164 form.
+var ErrInvalidPhone = errors.New("user: invalid WhatsApp number")
+
+// normalizePhone turns a typed number into +62... form; empty stays empty.
+func normalizePhone(v string) (string, error) {
+	if strings.TrimSpace(v) == "" {
+		return "", nil
+	}
+	n, ok := whatsapp.NormalizeNumber(v)
+	if !ok {
+		return "", ErrInvalidPhone
+	}
+	return n, nil
 }

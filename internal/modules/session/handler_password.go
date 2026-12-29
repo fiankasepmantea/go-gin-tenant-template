@@ -41,6 +41,7 @@ func (h *Handler) registerPassword(g *gin.RouterGroup) {
 	g.POST("/platform/password/forgot", h.forgot(true))
 	g.POST("/password/reset", h.resetPassword)
 	g.POST("/password/change", h.authenticate, h.changePassword)
+	h.registerOTP(g)
 }
 
 type forgotRequest struct {
@@ -56,6 +57,7 @@ type resetRequest struct {
 type changeRequest struct {
 	CurrentPassword string `json:"current_password" binding:"required,max=1024"`
 	NewPassword     string `json:"new_password" binding:"required,max=1024"`
+	OTP             string `json:"otp" binding:"max=16"` // the code of /password/change/otp, when the server asks for one
 }
 
 // forgot always answers 202 with the same message, whether or not the account exists.
@@ -109,7 +111,7 @@ func (h *Handler) changePassword(c *gin.Context) {
 	}
 	err := h.account.ChangePassword(c.Request.Context(), ChangeInput{
 		UserID: claims.UserID, TenantID: claims.TenantID, Level: claims.Level,
-		Current: req.CurrentPassword, New: req.NewPassword, IP: c.ClientIP(),
+		Current: req.CurrentPassword, New: req.NewPassword, OTP: strings.TrimSpace(req.OTP), IP: c.ClientIP(),
 	})
 	if err != nil {
 		h.fail(c, err)
@@ -122,6 +124,9 @@ func (h *Handler) changePassword(c *gin.Context) {
 
 // fail maps the errors of the password flows to the response catalog.
 func (h *Handler) fail(c *gin.Context, err error) {
+	if failOTP(c, err) {
+		return
+	}
 	switch {
 	case isRateLimited(c, err):
 	case errors.Is(err, ErrInvalidResetToken):

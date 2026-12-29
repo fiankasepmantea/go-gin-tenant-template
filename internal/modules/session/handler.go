@@ -34,6 +34,7 @@ type Handler struct {
 	resolver     tenant.Resolver
 	authenticate gin.HandlerFunc
 	account      accountService // nil: the password endpoints are not registered
+	otp          otpService     // nil: the one-time code endpoints are not registered
 	log          *slog.Logger
 }
 
@@ -71,6 +72,15 @@ func (h *Handler) Document(d *openapi.Doc) {
 		d.Add(openapi.Op{Method: "POST", Path: p + "/platform/password/forgot", Summary: "Ask for a reset link (platform admin)", Tag: "auth", Body: forgotRequest{}, Kind: openapi.Message, Status: 202, Public: true})
 		d.Add(openapi.Op{Method: "POST", Path: p + "/password/reset", Summary: "Set a new password with the token from the e-mail", Tag: "auth", Body: resetRequest{}, Kind: openapi.Message, Public: true})
 		d.Add(openapi.Op{Method: "POST", Path: p + "/password/change", Summary: "Change the password (all sessions end)", Tag: "auth", Body: changeRequest{}, Kind: openapi.Message})
+		if _, ok := h.account.(otpService); ok {
+			d.Add(openapi.Op{Method: "POST", Path: p + "/password/otp/request", Summary: "Send a one-time code by e-mail or WhatsApp to reset a forgotten password (always 202)", Tag: "auth", Body: otpRequestBody{}, Kind: openapi.Message, Status: 202, Public: true})
+			d.Add(openapi.Op{Method: "POST", Path: p + "/platform/password/otp/request", Summary: "Same for a platform admin", Tag: "auth", Body: otpRequestBody{}, Kind: openapi.Message, Status: 202, Public: true})
+			d.Add(openapi.Op{Method: "POST", Path: p + "/password/otp/reset", Summary: "Set a new password with the one-time code", Tag: "auth", Body: otpResetBody{}, Kind: openapi.Message, Public: true})
+			d.Add(openapi.Op{Method: "POST", Path: p + "/platform/password/otp/reset", Summary: "Same for a platform admin", Tag: "auth", Body: otpResetBody{}, Kind: openapi.Message, Public: true})
+			d.Add(openapi.Op{Method: "POST", Path: p + "/password/change/otp", Summary: "Send a one-time code to the own e-mail address or number to confirm a password change", Tag: "auth", Body: channelBody{}, Kind: openapi.Message, Status: 202})
+			d.Add(openapi.Op{Method: "POST", Path: p + "/account/contact/otp", Summary: "Send a one-time code to a NEW e-mail address or WhatsApp number", Tag: "auth", Body: contactBody{}, Kind: openapi.Message, Status: 202})
+			d.Add(openapi.Op{Method: "PUT", Path: p + "/account/contact", Summary: "Change the e-mail address or WhatsApp number with the code sent to it", Tag: "auth", Body: contactChangeBody{}, Kind: openapi.Message})
+		}
 	}
 }
 
