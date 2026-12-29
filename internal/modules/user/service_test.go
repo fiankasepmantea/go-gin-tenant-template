@@ -1033,7 +1033,7 @@ func TestTransferOf(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, moved := transferOf(tt.before, tt.after, "actor", at)
+			got, moved := transferOf(tt.before, tt.after, "actor", "", at)
 			if moved != tt.moved {
 				t.Fatalf("moved = %v, want %v", moved, tt.moved)
 			}
@@ -1042,7 +1042,7 @@ func TestTransferOf(t *testing.T) {
 			}
 		})
 	}
-	if got, _ := transferOf(&User{ID: "u"}, &User{ID: "u", UnitID: g1}, "", at); got.ChangedBy != nil {
+	if got, _ := transferOf(&User{ID: "u"}, &User{ID: "u", UnitID: g1}, "", "", at); got.ChangedBy != nil {
 		t.Error("without an actor, ChangedBy must stay nil")
 	}
 }
@@ -1068,7 +1068,7 @@ func TestTransferOf_Kind(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, moved := transferOf(tt.before, tt.after, "actor", at)
+			got, moved := transferOf(tt.before, tt.after, "actor", "", at)
 			if moved != tt.moved {
 				t.Fatalf("moved = %v, want %v", moved, tt.moved)
 			}
@@ -1394,4 +1394,61 @@ func TestService_MoveAndChangeLevel(t *testing.T) {
 			}
 		})
 	}
+}
+
+// switchStore returns the user as it was until something is written, and as it is after that.
+type switchStore struct {
+	*fakeStore
+	before, after *User
+}
+
+func (m *switchStore) GetByID(context.Context, string) (*User, error) {
+	if m.changed != nil {
+		return m.after, nil
+	}
+	return m.before, nil
+}
+
+// The history says what the action was, also when the action changes more than its own field: a promotion that
+// gives another group is a promotion, not a transfer.
+func TestService_ActionKindInHistory(t *testing.T) {
+	ctx := context.Background()
+	g1, g2, u1 := strp("g1"), strp("g2"), strp("unit-1")
+	mk := func() (*Service, *switchStore) {
+		fs := &fakeStore{positions: map[string]int{"p-up": 50, "p-down": 10}}
+		ms := &switchStore{
+			fakeStore: fs,
+			before:    &User{ID: "u1", UnitID: u1, GroupID: g1, GroupRank: 30},
+			after:     &User{ID: "u1", UnitID: u1, GroupID: g2, GroupRank: 50},
+		}
+		return NewService(ms, &fakeSessions{}, fakeHasher{}), ms
+	}
+	t.Run("promote with another group", func(t *testing.T) {
+		s, ms := mk()
+		if _, err := s.ChangeLevel(ctx, "admin", "u1", "p-up", g2, true); err != nil {
+			t.Fatal(err)
+		}
+		if len(ms.moves) != 1 || ms.moves[0].Kind != KindPromotion {
+			t.Errorf("moves = %+v, want one promotion", ms.moves)
+		}
+	})
+	t.Run("demote with another group", func(t *testing.T) {
+		s, ms := mk()
+		ms.before, ms.after = ms.after, ms.before
+		if _, err := s.ChangeLevel(ctx, "admin", "u1", "p-down", g1, false); err != nil {
+			t.Fatal(err)
+		}
+		if len(ms.moves) != 1 || ms.moves[0].Kind != KindDemotion {
+			t.Errorf("moves = %+v, want one demotion", ms.moves)
+		}
+	})
+	t.Run("transfer", func(t *testing.T) {
+		s, ms := mk()
+		if _, err := s.Move(ctx, "admin", "u1", nil, g2); err != nil {
+			t.Fatal(err)
+		}
+		if len(ms.moves) != 1 || ms.moves[0].Kind != KindTransfer {
+			t.Errorf("moves = %+v, want one transfer", ms.moves)
+		}
+	})
 }

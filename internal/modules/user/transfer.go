@@ -50,9 +50,10 @@ type Transfer struct {
 func (Transfer) TableName() string { return "user_transfers" }
 
 // transferOf describes the change from before to after, or returns false when neither the unit, the primary group,
-// the position nor the level changed. changedBy and at are the actor and the time. The kind is "transfer" when
-// the unit or the group changed, otherwise "promotion" or "demotion" when the level changed, otherwise "position".
-func transferOf(before, after *User, changedBy string, at time.Time) (*Transfer, bool) {
+// the position nor the level changed. changedBy and at are the actor and the time. A kind that is given (by the
+// actions Transfer, Promote and Demote) is used as it is. Otherwise the kind is "transfer" when the unit or the group
+// changed, then "promotion" or "demotion" when the level changed, otherwise "position".
+func transferOf(before, after *User, changedBy, given string, at time.Time) (*Transfer, bool) {
 	moved := !sameID(before.UnitID, after.UnitID) || !sameID(before.GroupID, after.GroupID)
 	if !moved && !sameID(before.PositionID, after.PositionID) {
 		moved = true
@@ -68,6 +69,9 @@ func transferOf(before, after *User, changedBy string, at time.Time) (*Transfer,
 		kind = KindPromotion
 	case after.GroupRank < before.GroupRank:
 		kind = KindDemotion
+	}
+	if given != "" {
+		kind = given
 	}
 	from, to := before.GroupRank, after.GroupRank
 	t := &Transfer{
