@@ -196,8 +196,10 @@ func parseDay(s string) (*time.Time, error) {
 	return &d, nil
 }
 
-// SetContract changes the contract of a tenant. Moving the end date forward does not resume a suspended tenant by
-// itself: paying is a decision of the operator, so call Resume after it.
+// SetContract changes the contract of a tenant and then brings its status in line with the new contract: a tenant
+// that was suspended only because the contract ended resumes as soon as the contract is usable again, and an active
+// tenant whose new contract already ran out is suspended at once. A tenant suspended by hand stays suspended; call
+// Resume for it.
 func (s *Service) SetContract(ctx context.Context, code string, in ContractInput) (*View, error) {
 	t, err := s.find(ctx, code)
 	if err != nil {
@@ -250,8 +252,32 @@ func (s *Service) SetContract(ctx context.Context, code string, in ContractInput
 	if err != nil {
 		return nil, fmt.Errorf("operator: set contract: %w", err)
 	}
+	if err := s.syncStatus(ctx, t); err != nil {
+		return nil, err
+	}
 	v := s.view(t)
 	return &v, nil
+}
+
+// syncStatus applies the contract to the status of t (already stored with its new contract) and updates t.
+func (s *Service) syncStatus(ctx context.Context, t *tenant.Tenant) error {
+	now := s.now()
+	switch {
+	case t.Status == tenant.StatusSuspended && t.SuspendedReason != nil && *t.SuspendedReason == ReasonContract && !t.Expired(now):
+		if err := s.setStatus(ctx, t.Code, tenant.StatusActive, ""); err != nil {
+			return err
+		}
+		t.Status, t.SuspendedAt, t.SuspendedReason = tenant.StatusActive, nil, nil
+		s.log.Info("tenant resumed: contract renewed", "tenant", t.Code)
+	case t.Status == tenant.StatusActive && t.Expired(now):
+		if err := s.setStatus(ctx, t.Code, tenant.StatusSuspended, ReasonContract); err != nil {
+			return err
+		}
+		reason, at := ReasonContract, now.UTC()
+		t.Status, t.SuspendedAt, t.SuspendedReason = tenant.StatusSuspended, &at, &reason
+		s.log.Info("tenant suspended: contract ended", "tenant", t.Code)
+	}
+	return nil
 }
 
 // Suspend suspends a tenant: nobody can sign in, every refresh token is revoked, the data is kept.

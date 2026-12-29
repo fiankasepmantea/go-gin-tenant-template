@@ -17,6 +17,13 @@ Login, refresh-token rotation and logout live in `internal/modules/session`. Pas
 | `POST /password/reset` | `{"token", "new_password"}` | `204`; the token is from the e-mail |
 | `POST /password/change` | `{"current_password", "new_password"}` + bearer token | `204`; all sessions end |
 
+Password history: `password_resets` holds only the forgot-password *requests*. A completed change is also written to
+`password_changes` with its `kind`: `change` (user, signed in), `reset` (completed with the e-mailed link) or `admin`
+(set by an administrator, `changed_by` is the administrator), with the time and IP. A refused change writes nothing.
+
+A tenant that is suspended or whose contract ended is refused on every authenticated request with `403 tenant_suspended`
+(not only at login), so existing access tokens stop working at once.
+
 Token response: `{"access_token", "token_type": "Bearer", "expires_in": <seconds>, "refresh_token"}` with
 `Cache-Control: no-store`. Errors use the envelope of [http-api.md](http-api.md):
 `{"success": false, "code": 401, "error": {"code", "message"}}`.

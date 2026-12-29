@@ -130,6 +130,9 @@ the grace days is the last day the tenant works. After that day:
 
 - login answers `403 tenant_suspended` ("subscription ended, contact your administrator") when the username and password
   are right (wrong credentials still get the usual `401`, so the state of a tenant is not revealed to strangers);
+- **every other request** of a signed-in user also answers `403 tenant_suspended`, even with an access token that has
+  not expired yet (checked on each request, cached for at most 5 seconds); web and mobile clients answer it by going
+  back to the login screen. A platform token is not affected;
 - `tenantctl tenant enforce` (cron, daily) or the server itself (every `CONTRACT_ENFORCE_INTERVAL`, default `1h`, `0`
   turns it off) suspends the tenant and revokes all refresh tokens; the reason `contract ended` and the time are stored.
 
@@ -138,8 +141,12 @@ tenantctl tenant contract --code acme --starts 2026-01-01 --ends 2026-12-31 --gr
 tenantctl tenant due --within 30      # who to call: ends within 30 days, or already ended
 tenantctl tenant enforce              # suspend everything that ran out (safe to repeat)
 tenantctl tenant contract --code acme --ends 2027-12-31   # paid again: new end date ...
-tenantctl tenant resume --code acme                       # ... then resume (the clock never resumes by itself)
 ```
+
+Setting a contract also brings the status in line, in the same call (CLI, API and console): a tenant that was suspended
+because the contract ended (reason `contract ended`) resumes at once when the new end date plus grace is still ahead,
+and an active tenant whose new contract already ran out is suspended at once. A tenant suspended by hand stays
+suspended: use `tenantctl tenant resume --code acme` for it.
 
 A tenant without an end date never expires. A tenant suspended by hand (`tenant suspend`) stays suspended whatever its
 contract says.

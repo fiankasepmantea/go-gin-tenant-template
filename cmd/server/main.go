@@ -115,8 +115,9 @@ func run() error {
 		tenantctx.SubdomainResolver{BaseDomain: cfg.Tenant.BaseDomain},
 		tenantctx.HeaderResolver{Name: cfg.Tenant.Header},
 	)
+	gate := tenant.NewGate(tenant.NewRepository(db), nil)
 	ops := operator.NewService(db, router.InTenantTx, nil, log)
-	modules := app.Modules(app.Deps{Log: log, DB: db, Router: router, Tokens: tokens, Sessions: sessions, Account: account, Resolver: resolver, Hasher: hasher,
+	modules := app.Modules(app.Deps{Log: log, DB: db, Router: router, Tokens: tokens, Sessions: sessions, Account: account, Resolver: resolver, Hasher: hasher, TenantGate: gate,
 		Storage: blobs, MaxUpload: cfg.Storage.MaxUploadBytes(), MaxAPK: cfg.Storage.MaxAPKBytes(),
 		Operator: ops, OperatorKeyHash: cfg.Operator.KeySHA256, OperatorLimiter: limiter})
 	if cfg.Operator.KeySHA256 == "" {
@@ -252,6 +253,7 @@ func newAccount(cfg *config.Config, log *slog.Logger, db *gorm.DB, router *datab
 		Users:    user.NewRepository(db),
 		Tokens:   session.NewRepository(db),
 		Resets:   session.NewResetRepository(db),
+		Changes:  session.NewChangeRepository(db),
 		Hasher:   hasher,
 		Notifier: notifier,
 		Limiter:  limiter,

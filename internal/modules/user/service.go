@@ -313,11 +313,23 @@ type Changes struct {
 // Service holds the business rules of the users of a tenant. The handler calls the service, the service calls
 // the repository. The tenant comes from the context, never from the input.
 type Service struct {
+	changes  PasswordLog // nil: password changes by an administrator are not recorded
 	store    Store
 	sessions Sessions
 	hasher   Hasher
 	pictures Pictures // nil: pictures are off
 	now      func() time.Time
+}
+
+// PasswordLog records that an administrator set the password of a user. session.ChangeRepository satisfies it.
+type PasswordLog interface {
+	RecordFor(ctx context.Context, userID, changedBy, kind, ip string) error
+}
+
+// WithPasswordLog turns on the history of the passwords set by an administrator.
+func (s *Service) WithPasswordLog(l PasswordLog) *Service {
+	s.changes = l
+	return s
 }
 
 // NewService creates the service.
@@ -529,7 +541,7 @@ func (s *Service) SetPasswordAs(ctx context.Context, actorID, id, plain string) 
 	if err := s.requireVisible(ctx, v, id); err != nil {
 		return err
 	}
-	return s.SetPassword(ctx, id, plain)
+	return s.setPassword(ctx, actorID, id, plain)
 }
 
 // Create checks the password policy, hashes the password and stores the user.
@@ -901,12 +913,21 @@ func (s *Service) Delete(ctx context.Context, actorID, id string) error {
 // SetPassword lets an administrator set a new password. The sessions of the user end, so the old password (and
 // anyone holding a token for it) stops working at once.
 func (s *Service) SetPassword(ctx context.Context, id, plain string) error {
+	return s.setPassword(ctx, "", id, plain)
+}
+
+func (s *Service) setPassword(ctx context.Context, actorID, id, plain string) error {
 	hash, err := s.hashNew(plain)
 	if err != nil {
 		return err
 	}
 	if err := s.store.Update(ctx, id, map[string]any{"password_hash": hash}); err != nil {
 		return err
+	}
+	if s.changes != nil {
+		if err := s.changes.RecordFor(ctx, id, actorID, "admin", ""); err != nil {
+			return err
+		}
 	}
 	return s.sessions.RevokeAllForUser(ctx, id, s.now())
 }

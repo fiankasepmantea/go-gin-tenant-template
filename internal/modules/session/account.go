@@ -53,6 +53,7 @@ type AccountDeps struct {
 	Users    AccountUsers
 	Tokens   TokenStore
 	Resets   ResetStore
+	Changes  ChangeStore // nil = no history of password changes
 	Hasher   *password.Hasher
 	Notifier Notifier
 	Limiter  Limiter // nil = no rate limiting
@@ -268,7 +269,7 @@ func (a *Account) ResetPassword(ctx context.Context, token, newPassword, ip stri
 		} else if !used {
 			return ErrInvalidResetToken
 		}
-		return a.apply(ctx, u, hash, now)
+		return a.apply(ctx, u, hash, now, ChangeReset, ip)
 	})
 	if errors.Is(err, ErrInvalidResetToken) && a.d.Limiter != nil {
 		a.d.Limiter.Hit(ctx, checks)
@@ -277,14 +278,30 @@ func (a *Account) ResetPassword(ctx context.Context, token, newPassword, ip stri
 }
 
 // apply stores the new hash, ends every session and cancels the other open reset requests.
-func (a *Account) apply(ctx context.Context, u *user.User, hash string, now time.Time) error {
+func (a *Account) apply(ctx context.Context, u *user.User, hash string, now time.Time, kind, ip string) error {
 	if err := a.d.Users.SetPasswordHash(ctx, u, hash); err != nil {
 		return fmt.Errorf("session: set password: %w", err)
 	}
 	if err := a.d.Tokens.RevokeAllForUser(ctx, u.ID, now); err != nil {
 		return err
 	}
-	return a.d.Resets.InvalidateForUser(ctx, u.ID, now)
+	if err := a.d.Resets.InvalidateForUser(ctx, u.ID, now); err != nil {
+		return err
+	}
+	return a.record(ctx, u.ID, kind, ip)
+}
+
+// record adds the change to the history (when there is one). A signed-in change is made by the user themselves;
+// the reset by e-mail has no signed-in actor.
+func (a *Account) record(ctx context.Context, userID, kind, ip string) error {
+	if a.d.Changes == nil {
+		return nil
+	}
+	c := &PasswordChange{UserID: userID, Kind: kind, IPAddress: truncate(ip, 64)}
+	if kind == ChangeSelf {
+		c.ChangedBy = &userID
+	}
+	return a.d.Changes.Record(ctx, c)
 }
 
 // ---- change (logged in) ----
@@ -340,7 +357,7 @@ func (a *Account) ChangePassword(ctx context.Context, in ChangeInput) error {
 		if err != nil {
 			return fmt.Errorf("session: hash password: %w", err)
 		}
-		return a.apply(ctx, u, hash, a.d.Now())
+		return a.apply(ctx, u, hash, a.d.Now(), ChangeSelf, in.IP)
 	})
 	switch {
 	case errors.Is(err, ErrWrongPassword) && a.d.Limiter != nil:

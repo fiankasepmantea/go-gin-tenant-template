@@ -195,6 +195,28 @@ func TestService_DeleteAndSetPasswordEndSessions(t *testing.T) {
 	}
 }
 
+type fakePasswordLog struct{ userID, by, kind string }
+
+func (f *fakePasswordLog) RecordFor(_ context.Context, userID, changedBy, kind, _ string) error {
+	f.userID, f.by, f.kind = userID, changedBy, kind
+	return nil
+}
+
+func TestService_SetPasswordIsRecordedAsAdmin(t *testing.T) {
+	s, _, _ := newSvc()
+	log := &fakePasswordLog{}
+	s.WithPasswordLog(log)
+	if err := s.SetPassword(context.Background(), "u2", "another-long-password"); err != nil {
+		t.Fatal(err)
+	}
+	if log.userID != "u2" || log.kind != "admin" || log.by != "" {
+		t.Fatalf("log = %+v", log)
+	}
+	if err := s.SetPassword(context.Background(), "u2", "short"); !errors.Is(err, ErrWeakPassword) || log.kind != "admin" {
+		t.Fatalf("a refused password must not be recorded again: %v", err)
+	}
+}
+
 func TestService_StoreErrorsPass(t *testing.T) {
 	s, st, se := newSvc()
 	st.err = core.ErrNotFound
