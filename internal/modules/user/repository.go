@@ -497,7 +497,36 @@ func (r *Repository) RecordTransfer(ctx context.Context, t *Transfer) error {
 	return nil
 }
 
-// ListTransfers lists the moves of a user, newest first (at most 200).
+// PositionTaken tells whether the position has a limit per unit (positions.max_per_unit above 0) and the unit
+// already has that many holders, not counting exceptUserID. A position that does not exist or has no limit is not
+// taken.
+func (r *Repository) PositionTaken(ctx context.Context, positionID, unitID, exceptUserID string) (bool, error) {
+	tid, ok := tenant.IDFrom(ctx)
+	if !ok {
+		return false, core.ErrNoTenant
+	}
+	var most int
+	err := database.From(ctx, r.db).Table("positions").
+		Where("tenant_id = ? AND position_id = ? AND deleted_at IS NULL", tid, positionID).
+		Select("max_per_unit").Scan(&most).Error
+	if err != nil {
+		return false, fmt.Errorf("users: read the limit of a position: %w", err)
+	}
+	if most <= 0 {
+		return false, nil
+	}
+	var n int64
+	err = database.From(ctx, r.db).Table("users").
+		Where("tenant_id = ? AND position_id = ? AND unit_id = ? AND deleted_at IS NULL AND user_id::text <> ?",
+			tid, positionID, unitID, exceptUserID).
+		Count(&n).Error
+	if err != nil {
+		return false, fmt.Errorf("users: count the holders of a position: %w", err)
+	}
+	return n >= int64(most), nil
+}
+
+// ListTransfers lists the changes of a user, newest first (at most 200), with the name of who made each one.
 func (r *Repository) ListTransfers(ctx context.Context, userID string) ([]Transfer, error) {
 	tid, ok := tenant.IDFrom(ctx)
 	if !ok {
@@ -509,6 +538,9 @@ func (r *Repository) ListTransfers(ctx context.Context, userID string) ([]Transf
 		Order("created_at DESC, user_transfer_id DESC").Limit(200).Find(&rows).Error
 	if err != nil {
 		return nil, fmt.Errorf("users: list transfers: %w", err)
+	}
+	if err := r.fillChangedBy(ctx, tid, rows); err != nil {
+		return nil, err
 	}
 	return rows, nil
 }
@@ -578,8 +610,8 @@ func (r *Repository) ViewerOf(ctx context.Context, userID string) (Viewer, error
 		v.UnitCode = *row.UnitCode
 	}
 	if v.Limited && v.ByUnit && v.Rank > 0 {
-		// The groups below a commander: a default level above 0 (a group without a level is never below anyone,
-		// that is how administrator groups stay out) and under the rank of the commander.
+		// The groups below a superior: a default level above 0 (a group without a level is never below anyone,
+		// that is how administrator groups stay out) and under the rank of the superior.
 		err := database.From(ctx, r.db).Table("groups").
 			Where("tenant_id = ? AND deleted_at IS NULL AND default_rank > 0 AND default_rank < ?", tid, v.Rank).
 			Select("group_id::text").Scan(&v.LowerGroupIDs).Error
@@ -588,4 +620,41 @@ func (r *Repository) ViewerOf(ctx context.Context, userID string) (Viewer, error
 		}
 	}
 	return v, nil
+}
+
+// fillChangedBy sets ChangedByName on the entries of the history, with one query for all the people who changed.
+func (r *Repository) fillChangedBy(ctx context.Context, tid string, rows []Transfer) error {
+	var ids []string
+	seen := map[string]bool{}
+	for i := range rows {
+		if id := rows[i].ChangedBy; id != nil && !seen[*id] {
+			seen[*id] = true
+			ids = append(ids, *id)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	var people []struct {
+		UserID string
+		Name   string
+	}
+	err := database.From(ctx, r.db).Table("users").Select("user_id::text AS user_id, name").
+		Where("tenant_id = ? AND user_id IN ?", tid, ids).Scan(&people).Error
+	if err != nil {
+		return fmt.Errorf("users: read the names of the people who changed: %w", err)
+	}
+	names := make(map[string]string, len(people))
+	for _, p := range people {
+		names[p.UserID] = p.Name
+	}
+	for i := range rows {
+		if rows[i].ChangedBy == nil {
+			continue
+		}
+		if n, ok := names[*rows[i].ChangedBy]; ok {
+			rows[i].ChangedByName = &n
+		}
+	}
+	return nil
 }

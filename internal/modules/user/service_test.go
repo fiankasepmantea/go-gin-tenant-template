@@ -31,6 +31,13 @@ type fakeStore struct {
 	positions map[string]int // position id -> level, for PositionLevelOf
 	moves     []*Transfer    // what RecordTransfer was given
 	recordErr error          // what RecordTransfer returns
+	taken     bool           // what PositionTaken returns
+	takenFor  [][3]string    // the position, unit and user that PositionTaken was asked about
+}
+
+func (f *fakeStore) PositionTaken(_ context.Context, positionID, unitID, exceptUserID string) (bool, error) {
+	f.takenFor = append(f.takenFor, [3]string{positionID, unitID, exceptUserID})
+	return f.taken, f.err
 }
 
 func (f *fakeStore) PositionLevelOf(_ context.Context, id string) (int, error) {
@@ -464,7 +471,7 @@ func TestService_Hierarchy(t *testing.T) {
 	})
 }
 
-// Units: a commander sees their own unit and every unit below, never above or beside.
+// Units: a superior sees their own unit and every unit below, never above or beside.
 func TestService_Units(t *testing.T) {
 	ctx := context.Background()
 	kom := strp("kom")
@@ -593,8 +600,24 @@ func TestService_Units(t *testing.T) {
 			t.Errorf("a peer in the own unit cannot be managed, so it is refused: %v", err)
 		}
 		high.UnitID = strp("u12345")
-		if _, err := s.CreateAs(ctx, "jabar", high); err != nil {
-			t.Errorf("rank in a unit below is free: %v", err)
+		if _, err := s.CreateAs(ctx, "jabar", high); !errors.Is(err, ErrAboveRank) {
+			t.Errorf("a level above the own is refused in a unit below too: %v", err)
+		}
+		peer.UnitID = strp("u12345")
+		if _, err := s.CreateAs(ctx, "jabar", peer); !errors.Is(err, ErrAboveRank) {
+			t.Errorf("a peer is refused in a unit below too: %v", err)
+		}
+		low := in
+		low.GroupRank = intp(3)
+		low.UnitID = strp("u12345")
+		if _, err := s.CreateAs(ctx, "jabar", low); err != nil {
+			t.Errorf("a level below the own is fine in a unit below: %v", err)
+		}
+		own := in
+		own.GroupID = kom // the group of the viewer is the group of the peers
+		own.GroupRank = intp(3)
+		if _, err := s.CreateAs(ctx, "jabar", own); !errors.Is(err, ErrAboveRank) {
+			t.Errorf("the own group is not offered for a new user: %v", err)
 		}
 	})
 
@@ -618,8 +641,22 @@ func TestService_Units(t *testing.T) {
 		if _, err := s.Update(ctx, "jabar", "jabar2", Changes{GroupRank: &r}); !errors.Is(err, ErrAboveRank) {
 			t.Errorf("rank above own in the own unit: %v", err)
 		}
-		if _, err := s.Update(ctx, "jabar", "bandung", Changes{GroupRank: &r}); err != nil {
-			t.Errorf("rank in a unit below: %v", err)
+		if _, err := s.Update(ctx, "jabar", "bandung", Changes{GroupRank: &r}); !errors.Is(err, ErrAboveRank) {
+			t.Errorf("rank above own in a unit below: %v", err)
+		}
+		same := 5
+		if _, err := s.Update(ctx, "jabar", "bandung", Changes{GroupRank: &same}); !errors.Is(err, ErrAboveRank) {
+			t.Errorf("a level equal to the own makes a peer: %v", err)
+		}
+		below := 3
+		if _, err := s.Update(ctx, "jabar", "bandung", Changes{GroupRank: &below}); err != nil {
+			t.Errorf("rank below own in a unit below: %v", err)
+		}
+		if _, err := s.Update(ctx, "jabar", "jabar", Changes{GroupRank: &same}); err != nil {
+			t.Errorf("the own level sent back by the own profile form: %v", err)
+		}
+		if _, err := s.Update(ctx, "jabar", "bandung", Changes{GroupID: kom}); err != nil {
+			t.Errorf("the group sent back unchanged is not a move: %v", err)
 		}
 		// a staff member keeps the own rank and unit when only the name changes
 		s2, _ := setup(jabarStaff)
@@ -628,7 +665,7 @@ func TestService_Units(t *testing.T) {
 		}
 	})
 
-	t.Run("a commander cannot change a user of another group below", func(t *testing.T) {
+	t.Run("a superior cannot change a user of another group below", func(t *testing.T) {
 		s, st := setup(jabar)
 		admin := strp("admin")
 		st.users["bandung"].GroupID = admin
@@ -671,7 +708,7 @@ func TestService_Units(t *testing.T) {
 		}
 	})
 
-	t.Run("a commander sees a peer of the same unit but changes only lower levels and units below", func(t *testing.T) {
+	t.Run("a superior sees a peer of the same unit but changes only lower levels and units below", func(t *testing.T) {
 		s, st := setup(jabar)
 		if u, err := s.GetVisible(ctx, "jabar", "jabar3"); err != nil || u.CanManage {
 			t.Errorf("peer: %+v %v", u, err)
@@ -691,10 +728,10 @@ func TestService_Units(t *testing.T) {
 		}
 	})
 
-	t.Run("import: a commander may, a member of a group that sees only its own may not", func(t *testing.T) {
+	t.Run("import: a superior may, a member of a group that sees only its own may not", func(t *testing.T) {
 		s, _ := setup(jabar)
 		if err := s.CanImport(ctx, "jabar"); err != nil {
-			t.Errorf("commander: %v", err)
+			t.Errorf("superior: %v", err)
 		}
 		s2, st, _ := newSvc()
 		st.viewer = Viewer{UserID: "me", GroupID: kom, Limited: true}
@@ -1010,6 +1047,95 @@ func TestTransferOf(t *testing.T) {
 	}
 }
 
+// The kind of a history entry: a move of unit or group is a transfer, otherwise the level says promotion or demotion.
+func TestTransferOf_Kind(t *testing.T) {
+	at := time.Date(2026, 12, 26, 9, 0, 0, 0, time.UTC)
+	p1, p2 := strp("p1"), strp("p2")
+	n1, n2 := strp("Wakapolsek"), strp("Kapolsek")
+	tests := []struct {
+		name          string
+		before, after *User
+		moved         bool
+		kind          string
+	}{
+		{"a promotion", &User{ID: "u", PositionID: p1, PositionName: n1, GroupRank: 40}, &User{ID: "u", PositionID: p2, PositionName: n2, GroupRank: 50}, true, KindPromotion},
+		{"a demotion", &User{ID: "u", PositionID: p2, PositionName: n2, GroupRank: 50}, &User{ID: "u", PositionID: p1, PositionName: n1, GroupRank: 40}, true, KindDemotion},
+		{"the level changed by hand", &User{ID: "u", GroupRank: 10}, &User{ID: "u", GroupRank: 20}, true, KindPromotion},
+		{"another position at the same level", &User{ID: "u", PositionID: p1, GroupRank: 40}, &User{ID: "u", PositionID: p2, GroupRank: 40}, true, KindPosition},
+		{"a unit change wins over a level change", &User{ID: "u", UnitID: p1, GroupRank: 40}, &User{ID: "u", UnitID: p2, GroupRank: 50}, true, KindTransfer},
+		{"a group change is a transfer", &User{ID: "u", GroupID: p1}, &User{ID: "u", GroupID: p2}, true, KindTransfer},
+		{"nothing changed", &User{ID: "u", PositionID: p1, GroupRank: 40}, &User{ID: "u", PositionID: p1, GroupRank: 40}, false, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, moved := transferOf(tt.before, tt.after, "actor", at)
+			if moved != tt.moved {
+				t.Fatalf("moved = %v, want %v", moved, tt.moved)
+			}
+			if !moved {
+				return
+			}
+			if got.Kind != tt.kind || got.FromRank == nil || got.ToRank == nil || *got.FromRank != tt.before.GroupRank || *got.ToRank != tt.after.GroupRank {
+				t.Errorf("transfer = %+v, want kind %s and the two levels", got, tt.kind)
+			}
+		})
+	}
+}
+
+// A position with one holder per unit (the head of a unit) cannot be given to a second user of the same unit, by
+// adding a user, by changing the position or by moving the user into the unit; the user who holds it already can
+// be saved again.
+func TestService_PositionTaken(t *testing.T) {
+	ctx := context.Background()
+	pos, unit := strp("p-kapolsek"), strp("u1")
+	in := CreateInput{Username: "baru", Password: "a-long-enough-password", PositionID: pos, UnitID: unit}
+
+	t.Run("create is refused when the unit has its holder", func(t *testing.T) {
+		s, st, _ := newSvc()
+		st.taken = true
+		st.positions = map[string]int{"p-kapolsek": 50}
+		if _, err := s.Create(ctx, in); !errors.Is(err, ErrPositionTaken) || st.created != nil {
+			t.Fatalf("err = %v, created = %+v", err, st.created)
+		}
+	})
+	t.Run("create is fine when the position is free, or there is no unit or no position", func(t *testing.T) {
+		s, st, _ := newSvc()
+		if _, err := s.Create(ctx, in); err != nil || len(st.takenFor) != 1 {
+			t.Fatalf("free: err = %v, asked = %v", err, st.takenFor)
+		}
+		st.taken = true
+		for name, c := range map[string]CreateInput{
+			"no unit":     {Username: "a1", Password: "a-long-enough-password", PositionID: pos},
+			"no position": {Username: "a2", Password: "a-long-enough-password", UnitID: unit},
+		} {
+			if _, err := s.Create(ctx, c); err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+		}
+	})
+	t.Run("a new position or a move into the unit is checked, the same values sent back are not", func(t *testing.T) {
+		s, st, _ := newSvc()
+		st.users = map[string]*User{"u1": {ID: "u1", UnitID: unit, PositionID: strp("p-waka")}}
+		st.positions = map[string]int{"p-kapolsek": 50}
+		st.taken = true
+		if _, err := s.Update(ctx, "admin", "u1", Changes{PositionID: pos}); !errors.Is(err, ErrPositionTaken) {
+			t.Errorf("promotion into a taken position: %v", err)
+		}
+		if len(st.takenFor) != 1 || st.takenFor[0] != [3]string{"p-kapolsek", "u1", "u1"} {
+			t.Errorf("asked about %v, want the position, the unit and the user themselves left out", st.takenFor)
+		}
+		st.users["u1"] = &User{ID: "u1", UnitID: strp("u2"), PositionID: pos}
+		if _, err := s.Update(ctx, "admin", "u1", Changes{UnitID: unit}); !errors.Is(err, ErrPositionTaken) {
+			t.Errorf("a move into a unit that has its holder: %v", err)
+		}
+		st.takenFor = nil
+		st.users["u1"] = &User{ID: "u1", UnitID: unit, PositionID: pos}
+		if _, err := s.Update(ctx, "admin", "u1", Changes{PositionID: pos, UnitID: unit}); err != nil || len(st.takenFor) != 0 {
+			t.Errorf("the same position and unit sent back: err = %v, asked = %v", err, st.takenFor)
+		}
+	})
+}
+
 // fakePictures keeps pictures in memory.
 type fakePictures struct {
 	stored   []string // file ids handed out
@@ -1152,7 +1278,7 @@ type failingUpdate struct {
 
 func (f *failingUpdate) Update(context.Context, string, map[string]any) error { return f.err }
 
-// A commander manages the users of the groups below their own level, in the units below, and nobody of a group
+// A superior manages the users of the groups below their own level, in the units below, and nobody of a group
 // above or without a level.
 func TestViewer_MayChangeAcrossGroups(t *testing.T) {
 	strp := func(s string) *string { return &s }
@@ -1163,7 +1289,7 @@ func TestViewer_MayChangeAcrossGroups(t *testing.T) {
 		want bool
 	}{
 		{"member below, unit below", User{ID: "a", GroupID: strp("anggota"), GroupRank: 10, UnitCode: strp("1234567")}, true},
-		{"commander of the same group below", User{ID: "c", GroupID: strp("komando"), GroupRank: 50, UnitCode: strp("123")}, true},
+		{"superior of the same group below", User{ID: "c", GroupID: strp("komando"), GroupRank: 50, UnitCode: strp("123")}, true},
 		{"member of the own unit, lower level", User{ID: "a2", GroupID: strp("anggota"), GroupRank: 10, UnitCode: strp("1")}, true},
 		{"group without level", User{ID: "x", GroupID: strp("admin"), GroupRank: 0, UnitCode: strp("123")}, false},
 		{"peer in the own unit", User{ID: "p", GroupID: strp("komando"), GroupRank: 50, UnitCode: strp("1")}, false},
@@ -1176,5 +1302,96 @@ func TestViewer_MayChangeAcrossGroups(t *testing.T) {
 	member := Viewer{UserID: "a", GroupID: strp("anggota"), Rank: 10, Limited: true, ByUnit: false}
 	if member.mayUseGroup("komando") || !member.mayUseGroup("anggota") {
 		t.Error("a member works with the own group only")
+	}
+}
+
+// The plain edit does not move anyone for a user with limits: Transfer, Promote and Demote are permissions of their
+// own. The values that a form sends back unchanged are not a change.
+func TestService_UpdateProfile(t *testing.T) {
+	ctx := context.Background()
+	newLimited := func() (*Service, *fakeStore) {
+		s, st, _ := newSvc()
+		st.viewer = Viewer{UserID: "me", Limited: true, GroupID: strp("g1"), Rank: 50}
+		st.users = map[string]*User{"me": {ID: "me", GroupID: strp("g1"), UnitID: strp("u1"), PositionID: strp("p1"), GroupRank: 50}}
+		return s, st
+	}
+	for name, ch := range map[string]Changes{
+		"another group":    {GroupID: strp("g2")},
+		"another unit":     {UnitID: strp("u2")},
+		"another position": {PositionID: strp("p2")},
+		"another level":    {GroupRank: intp(40)},
+		"no unit":          {UnitID: strp("")},
+	} {
+		s, _ := newLimited()
+		if _, err := s.UpdateProfile(ctx, "me", "me", ch); !errors.Is(err, ErrUseCareerAction) {
+			t.Errorf("%s: err = %v, want ErrUseCareerAction", name, err)
+		}
+	}
+	t.Run("the same values sent back are not a change", func(t *testing.T) {
+		s, st := newLimited()
+		ch := Changes{Name: strp("Me"), GroupID: strp("g1"), UnitID: strp("u1"), PositionID: strp("p1"), GroupRank: intp(50)}
+		if _, err := s.UpdateProfile(ctx, "me", "me", ch); err != nil {
+			t.Fatal(err)
+		}
+		if len(st.changed) != 1 || st.changed["name"] != "Me" {
+			t.Errorf("only the name is written, got %v", st.changed)
+		}
+	})
+	t.Run("a user with every right is not limited", func(t *testing.T) {
+		s, st, _ := newSvc()
+		st.users = map[string]*User{"u1": {ID: "u1", GroupID: strp("g1")}}
+		if _, err := s.UpdateProfile(ctx, "admin", "u1", Changes{GroupID: strp("g2")}); err != nil || st.changed["group_id"] != "g2" {
+			t.Errorf("err = %v, changed = %v", err, st.changed)
+		}
+	})
+}
+
+func TestService_MoveAndChangeLevel(t *testing.T) {
+	ctx := context.Background()
+	setup := func() (*Service, *fakeStore) {
+		s, st, _ := newSvc()
+		st.users = map[string]*User{"u1": {ID: "u1", GroupRank: 20}}
+		st.positions = map[string]int{"p-up": 50, "p-down": 10, "p-same": 20}
+		return s, st
+	}
+	t.Run("a move needs a unit or a group and writes only those", func(t *testing.T) {
+		s, st := setup()
+		if _, err := s.Move(ctx, "admin", "u1", nil, nil); !errors.Is(err, core.ErrInvalidInput) {
+			t.Errorf("nothing to move: %v", err)
+		}
+		if _, err := s.Move(ctx, "admin", "u1", strp("u2"), nil); err != nil {
+			t.Fatal(err)
+		}
+		if len(st.changed) != 1 || st.changed["unit_id"] != "u2" {
+			t.Errorf("changed = %v", st.changed)
+		}
+	})
+	for _, tc := range []struct {
+		name     string
+		position string
+		up       bool
+		err      error
+	}{
+		{"promote to a higher level", "p-up", true, nil},
+		{"promote to a lower level", "p-down", true, ErrWrongDirection},
+		{"promote to the same level", "p-same", true, ErrWrongDirection},
+		{"demote to a lower level", "p-down", false, nil},
+		{"demote to a higher level", "p-up", false, ErrWrongDirection},
+		{"demote to the same level", "p-same", false, ErrWrongDirection},
+		{"no position", "", true, core.ErrInvalidInput},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, st := setup()
+			_, err := s.ChangeLevel(ctx, "admin", "u1", tc.position, nil, tc.up)
+			if !errors.Is(err, tc.err) {
+				t.Fatalf("err = %v, want %v", err, tc.err)
+			}
+			if tc.err == nil && st.changed["position_id"] != tc.position {
+				t.Errorf("changed = %v", st.changed)
+			}
+			if tc.err != nil && st.changed != nil {
+				t.Errorf("nothing is written on an error, got %v", st.changed)
+			}
+		})
 	}
 }

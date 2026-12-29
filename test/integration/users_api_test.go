@@ -340,7 +340,7 @@ func TestUsersAPI_UnitTree(t *testing.T) {
 	if _, err := e.prov.CreateGroupWith(ctx, "tokoa", "komando", "", "unit"); err != nil {
 		t.Fatal(err)
 	}
-	read := []string{"GET /api/v1/users", "GET /api/v1/users/:id", "POST /api/v1/users", "PATCH /api/v1/users/:id"}
+	read := []string{"GET /api/v1/users", "GET /api/v1/users/:id", "POST /api/v1/users", "PATCH /api/v1/users/:id", "POST /api/v1/users/:id/transfer"}
 	if _, err := e.prov.GrantEndpoints(ctx, "tokoa", "komando", false, read); err != nil {
 		t.Fatal(err)
 	}
@@ -441,16 +441,21 @@ func TestUsersAPI_UnitTree(t *testing.T) {
 		t.Fatalf("units: %s", res.Raw)
 	}
 	// the commander may only move or create users in the own unit and below
-	if res := call(t, e.r, http.MethodPatch, base+"/"+ids["bandung"], jabar, `{"unit_id":"`+unitIDs["1234567"]+`"}`); res.Status != 200 {
+	// the plain edit does not move anyone: that is the Transfer action, a permission of its own
+	if res := call(t, e.r, http.MethodPatch, base+"/"+ids["bandung"], jabar, `{"unit_id":"`+unitIDs["1234567"]+`"}`); res.Status != 403 {
+		t.Fatalf("move with the plain edit: %d %s", res.Status, res.Raw)
+	}
+	move := base + "/" + ids["bandung"] + "/transfer"
+	if res := call(t, e.r, http.MethodPost, move, jabar, `{"unit_id":"`+unitIDs["1234567"]+`"}`); res.Status != 200 {
 		t.Fatalf("move down: %d %s", res.Status, res.Raw)
 	}
 	for _, code := range []string{"1", "124"} {
-		if res := call(t, e.r, http.MethodPatch, base+"/"+ids["bandung"], jabar, `{"unit_id":"`+unitIDs[code]+`"}`); res.Status != 403 {
+		if res := call(t, e.r, http.MethodPost, move, jabar, `{"unit_id":"`+unitIDs[code]+`"}`); res.Status != 403 {
 			t.Fatalf("move to %s: %d %s", code, res.Status, res.Raw)
 		}
 	}
-	if res := call(t, e.r, http.MethodPatch, base+"/"+ids["bandung"], jabar, `{"unit_id":""}`); res.Status != 403 {
-		t.Fatalf("remove from every unit: %d %s", res.Status, res.Raw)
+	if res := call(t, e.r, http.MethodPost, move, jabar, `{}`); res.Status != 400 {
+		t.Fatalf("move to nowhere: %d %s", res.Status, res.Raw)
 	}
 	newUser := func(name, unit string) string {
 		return `{"username":"` + name + `","email":"` + name + `@x.test","name":"` + name + `","password":"password-of-` + name + `-aa","unit_id":"` + unit + `"}`

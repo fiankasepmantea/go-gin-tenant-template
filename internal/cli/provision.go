@@ -237,6 +237,18 @@ func (p *Provisioner) CreateTenantUser(ctx context.Context, tenantCode, username
 
 	ctx = tenantctx.WithID(ctx, t.ID)
 	err = p.tx(ctx, auth.LevelTenant, func(ctx context.Context) error {
+		// Look first: a user that exists is a normal answer for a command that runs again (the demo), and a failed
+		// INSERT would only fill the log with an error that is not one.
+		if _, err := p.users.FindByLogin(ctx, username); err == nil {
+			return ErrAlreadyExists
+		} else if !errors.Is(err, core.ErrNotFound) {
+			return err
+		}
+		if _, err := p.users.FindByLogin(ctx, email); err == nil {
+			return ErrAlreadyExists
+		} else if !errors.Is(err, core.ErrNotFound) {
+			return err
+		}
 		return p.users.Create(ctx, u) // fills tenant_id and level from the context
 	})
 	if err != nil {
@@ -649,6 +661,30 @@ func (p *Provisioner) SetPositionDescription(ctx context.Context, tenantCode, na
 		}
 		res := conn.Model(&position.Position{}).Where("lower(name) = lower(?)", strings.TrimSpace(name)).
 			Update("description", strings.TrimSpace(description))
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return fmt.Errorf("position %q does not exist in this tenant", name)
+		}
+		return nil
+	})
+}
+
+// SetPositionMax sets the most holders per unit of the position with the given name, 0 for no limit (used by the
+// demo, also when it runs again on a tenant whose positions exist).
+func (p *Provisioner) SetPositionMax(ctx context.Context, tenantCode, name string, most int) error {
+	ctx, err := p.tenantByCode(ctx, tenantCode)
+	if err != nil {
+		return err
+	}
+	return p.tx(ctx, auth.LevelTenant, func(ctx context.Context) error {
+		conn, err := p.pos.Conn(ctx)
+		if err != nil {
+			return err
+		}
+		res := conn.Model(&position.Position{}).Where("lower(name) = lower(?)", strings.TrimSpace(name)).
+			Update("max_per_unit", most)
 		if res.Error != nil {
 			return res.Error
 		}

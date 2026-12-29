@@ -91,8 +91,8 @@ The groups form a ladder; the default level of a group, the level of its positio
 | `wakapolda` (Wakapolda) | 80 | `wakapoldajabar`, `wakapoldajateng` | reads the branch, edits the people below; add, delete and structure buttons are not granted |
 | `kapolres` (Kapolres) | 70 | `polresbandung`, `polrestabes` | like a Polda head, inside its Polres |
 | `wakapolres` (Wakapolres) | 60 | `wakapolresbandung`, `wakapolrestabes` | like a Wakapolda |
-| `kapolsek` (Kapolsek) | 50 | `polsekcibiru`, `polsekbuahbatu`, `polsekbanyumanik` | adds, edits, deactivates, deletes and reads the history of the members below; no import and no structure buttons |
-| `wakapolsek` (Wakapolsek) | 40 | `wakapolsekcibiru`, `wakapolsekbuahbatu`, `wakapolsekbanyumanik` | like a Wakapolda; the Kapolsek manages it |
+| `kapolsek` (Kapolsek) | 50 | `polsekcibiru`, `polsekbuahbatu`, `polsekbanyumanik` | adds, edits, deactivates, deletes and reads the history of the members below; no import, no structure buttons and no Transfer, Promote or Demote (only Mabes, Polda and Polres move people and change levels) |
+| `wakapolsek` (Wakapolsek) | 40 | `wakapolsekcibiru`, `wakapolsekbuahbatu`, `wakapolsekbuahbatu2`, `wakapolsekbanyumanik` | like a Wakapolda; the Kapolsek manages it |
 | `anggota` (Anggota) | 10 | `anggotacibiru`, `anggotacibiru2`, `anggotabuahbatu` | reads only |
 
 `anggotacibiru` and `anggotacibiru2` are peers in Polsek Cibiru: each sees the other and neither can change, deactivate, delete or read the history of the other; they do not see the Kapolsek of the same unit, nor Polsek Buahbatu beside it, and their groups, units and positions screens show only their own branch (see [hierarchy](../hierarchy.md)). A deputy is below the head of the same unit, so the head can manage it; give a deputy more buttons in Groups → Permissions as the administrator. A level that is not below the level of the person who adds a user is refused, never lowered silently (0 to 1000, higher is more senior; equal levels are peers). After changing the demo, run `endpoint sync` and `demo seed` again to add the new grants.

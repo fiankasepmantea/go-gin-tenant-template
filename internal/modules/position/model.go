@@ -19,6 +19,9 @@ type Position struct {
 	Name        string `gorm:"column:name" json:"name"`
 	Level       int    `gorm:"column:level" json:"level"`
 	Description string `gorm:"column:description" json:"description"`
+	// MaxPerUnit is the most users of one unit that can hold the position: 1 for the head of a unit (Kapolri, Kapolda,
+	// Kapolres, Kapolsek), 2 for "at most two deputies", 0 for no limit (a member).
+	MaxPerUnit int `gorm:"column:max_per_unit" json:"max_per_unit"`
 	// CanManage tells whether the user who asked may edit or delete the position (only a tenant-wide user, or a
 	// level below the own one). It is filled for lists and single reads; it is not a column.
 	CanManage bool           `gorm:"-" json:"can_manage"`

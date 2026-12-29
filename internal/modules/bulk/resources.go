@@ -66,7 +66,7 @@ func groupResource(svc *group.Service) resource {
 				}
 				vis := strings.ToLower(r.V["user_visibility"])
 				switch vis {
-				case "": // the service decides: tenant, or unit for a commander
+				case "": // the service decides: tenant, or unit for a superior
 				case group.VisibilityTenant, group.VisibilityGroup, group.VisibilityUnit:
 				default:
 					problems = append(problems, problem{r.Line, "user_visibility", "format"})

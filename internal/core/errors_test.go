@@ -64,7 +64,7 @@ func TestListParamsNormalize(t *testing.T) {
 		in            ListParams
 		limit, offset int
 	}{
-		{ListParams{}, 20, 0},
+		{ListParams{}, 10, 0},
 		{ListParams{Page: 3, PerPage: 10}, 10, 20},
 		{ListParams{Page: -1, PerPage: 500}, 100, 0},
 	}

@@ -10,7 +10,7 @@ dan **kode satuan** (satuan yang kodenya diawali kode Anda ada di bawah Anda). P
 
 ## Pengguna
 
-| Aksi | Pengguna yang melihat group sendiri | Pengguna yang melihat satuan (komandan) |
+| Aksi | Pengguna yang melihat group sendiri | Pengguna yang melihat satuan (atasan) |
 |---|---|---|
 | Melihat | group, sampai level sendiri | satuan sendiri sampai level sendiri, dan semua satuan di bawahnya |
 | Ubah, nonaktifkan, hapus, atur kata sandi, baca riwayat | pengguna group dengan level **lebih rendah** | pengguna group sendiri di satuan **di bawah**, dan di satuan sendiri dengan level **lebih rendah** |
@@ -51,14 +51,14 @@ yang salah menolak seluruh file (`dry_run=true` hanya memeriksa).
 | Satuan | `GET /units/import/template` | `POST /units/import` | `code, name` |
 | Position | `GET /positions/import/template` | `POST /positions/import` | `name, level`; opsional `description` |
 
-Komandan mengimpor pengguna ke group sendiri dan group di bawahnya, dari satuan sendiri ke bawah, satuan di bawah
+Atasan mengimpor pengguna ke group sendiri dan group di bawahnya, dari satuan sendiri ke bawah, satuan di bawah
 satuan sendiri, position di bawah level sendiri, dan group di bawah level sendiri. Berikan izin endpoint per group
 seperti biasa (`endpoint sync`, lalu layar izin).
 
-## Group di bawah komandan
+## Group di bawah atasan
 
-Sebuah group berada **di bawah** komandan bila level bawaannya di atas 0 dan di bawah level komandan itu. Group tanpa
-level (group administrator) tidak pernah berada di bawah siapa pun. Seorang komandan:
+Sebuah group berada **di bawah** atasan bila level bawaannya di atas 0 dan di bawah level atasan itu. Group tanpa
+level (group administrator) tidak pernah berada di bawah siapa pun. Seorang atasan:
 
 - melihat group sendiri dan group di bawahnya, tidak ada yang lain;
 - menambah, mengubah, menghapus, dan mengimpor group di bawahnya, tetapi tidak group yang selevel atau di atasnya,
@@ -75,7 +75,7 @@ pengguna, impor, atau mengubah struktur: layar menyembunyikan tombol-tombol itu.
 
 ## Demo
 
-`demo seed` membuat organisasi `demo-mabes` dengan group `komando` (komandan), `kapolsek` (kepala satuan terendah: mengelola anggota, tidak menambah apa pun), dan `anggota` (hanya baca), serta dua
+`demo seed` membuat organisasi `demo-mabes` dengan group `komando` (atasan), `kapolsek` (kepala satuan terendah: mengelola anggota, tidak menambah apa pun), dan `anggota` (hanya baca), serta dua
 rekan sejajar `anggotacibiru` (A) dan `anggotacibiru2` (B) di Polsek Cibiru, ditambah Polsek Buahbatu di sampingnya.
 Login sebagai A: B terlihat tetapi tidak bisa diubah; Buahbatu tidak muncul di satuan; group dan position hanya
 menampilkan yang menjadi bagian A.

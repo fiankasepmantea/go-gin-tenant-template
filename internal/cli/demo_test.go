@@ -144,7 +144,7 @@ func TestDemoPlan_UnitTree(t *testing.T) {
 	}
 }
 
-// The commanders of the organisation demo manage their people and their units from the console: every button of
+// The superiors of the organisation demo manage their people and their units from the console: every button of
 // those screens needs a grant, otherwise it answers "no permission" (a bug that was found by clicking).
 func TestDemoPlan_CommanderCanUseTheScreens(t *testing.T) {
 	var komando demoGroup
@@ -186,7 +186,7 @@ func TestDemoPlan_KapolsekManagesMembersOnly(t *testing.T) {
 		}
 	}
 	if kap.Name == "" || kap.Visibility != group.VisibilityUnit || kap.DefaultRank >= 70 {
-		t.Fatalf("the demo needs a kapolsek group that sees by unit, below the commanders: %+v", kap)
+		t.Fatalf("the demo needs a kapolsek group that sees by unit, below the superiors: %+v", kap)
 	}
 	have := map[string]bool{}
 	for _, e := range kap.Endpoints {
@@ -269,5 +269,70 @@ func TestDemoPlan_LadderIsConsistent(t *testing.T) {
 	}
 	if rank["komando"] <= rank["kapolda"] || rank["wakapolda"] <= rank["kapolres"] || rank["wakapolres"] <= rank["kapolsek"] || rank["wakapolsek"] <= rank["anggota"] {
 		t.Errorf("the ladder must run Mabes > Polda > Polres > Polsek > member: %v", rank)
+	}
+}
+
+// A unit has one head but many deputies: the heads are one per unit, the deputies at most two, the members unlimited,
+// and a deputy can add users from the console (the button needs the grant).
+func TestDemoPlan_HeadsAreUniqueDeputiesAreMany(t *testing.T) {
+	org := demoPlan("demo")[2]
+	perUnit := map[string]int{} // unit + group -> holders
+	for _, u := range org.Users {
+		perUnit[u.UnitCode+"/"+u.Group]++
+	}
+	for _, g := range []string{"komando", "kapolda", "kapolres", "kapolsek"} {
+		for key, n := range perUnit {
+			if strings.HasSuffix(key, "/"+g) && n > 1 {
+				t.Errorf("%s has %d holders: a head is one per unit", key, n)
+			}
+		}
+	}
+	if perUnit["1234568/wakapolsek"] < 2 {
+		t.Error("the demo shows many deputies in one unit: Polsek Buahbatu needs two Wakapolsek")
+	}
+	for name, want := range map[string]int{"Kapolri": 1, "Kapolda": 1, "Kapolres": 1, "Kapolsek": 1, "Wakapolda": 2, "Wakapolres": 2, "Wakapolsek": 2, "Anggota": 0} {
+		if demoMaxPerUnit[name] != want {
+			t.Errorf("%s: at most %d per unit, the demo says %d", name, want, demoMaxPerUnit[name])
+		}
+	}
+	for key, n := range perUnit {
+		if strings.HasSuffix(key, "/wakapolsek") && n > demoMaxPerUnit["Wakapolsek"] {
+			t.Errorf("%s has %d deputies, the limit is %d", key, n, demoMaxPerUnit["Wakapolsek"])
+		}
+	}
+	have := map[string]bool{}
+	for _, e := range deputyEndpoints() {
+		have[e] = true
+	}
+	if !have["POST /api/v1/users"] || have["DELETE /api/v1/users/:id"] {
+		t.Errorf("a deputy adds users but does not delete them: %v", deputyEndpoints())
+	}
+}
+
+// Only the heads of units that have units below them (Mabes, Polda, Polres) move people and change levels: a Polsek
+// and the deputies have no grant for Transfer, Promote or Demote.
+func TestDemoPlan_OnlyHeadsMoveAndChangeLevels(t *testing.T) {
+	grants := map[string]bool{}
+	for _, g := range demoPlan("demo")[2].Groups {
+		has := map[string]bool{}
+		for _, e := range g.Endpoints {
+			has[e] = true
+		}
+		all := has["POST "+routeTransfer] && has["POST "+routePromote] && has["POST "+routeDemote]
+		none := !has["POST "+routeTransfer] && !has["POST "+routePromote] && !has["POST "+routeDemote]
+		if !all && !none {
+			t.Errorf("%s has some of the three actions only", g.Name)
+		}
+		grants[g.Name] = all
+	}
+	for _, name := range []string{"komando", "kapolda", "kapolres"} {
+		if !grants[name] {
+			t.Errorf("%s must be able to transfer, promote and demote", name)
+		}
+	}
+	for _, name := range []string{"wakapolda", "wakapolres", "kapolsek", "wakapolsek", "anggota"} {
+		if grants[name] {
+			t.Errorf("%s must not transfer, promote or demote", name)
+		}
 	}
 }

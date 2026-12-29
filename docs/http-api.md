@@ -39,6 +39,8 @@ Error:
 | `token_expired` | 401 | Access token expired; refresh it |
 | `forbidden` | 403 | Authenticated but not allowed (also: a platform token on a tenant resource) |
 | `tenant_suspended` | 403 | Login only: the username and password are right, but the organisation is suspended or its contract has ended |
+| `above_rank` | 403 | A user, group or position was given a level (or a group) that is not below the level of the person making the request |
+| `position_taken` | 409 | The position has a limit of holders per unit and that unit already has that many |
 | `not_found` | 404 | No such record or route. A record of another tenant is also `not_found` |
 | `method_not_allowed` | 405 | |
 | `conflict` | 409 | The record already exists (unique constraint) |
@@ -63,7 +65,7 @@ message)` (or wrap it with `%w`) to choose the response themselves.
 ```json
 {"success": true, "code": 200, "data": {
   "total_data": 45, "total_pages": 3, "curr_page": 2, "next_page": 3, "prev_page": 1,
-  "data_per_page": 20, "data": [...]}}
+  "data_per_page": 10, "data": [...]}}
 ```
 
 The field names match the earlier CI4 template. `prev_page` is absent on the first page; on the last page
@@ -89,7 +91,7 @@ Differences from the CI4 template, on purpose: standard HTTP verbs (`PATCH`/`DEL
 
 | Parameter | Example | Notes |
 |---|---|---|
-| `page`, `per_page` | `?page=2&per_page=50` | Positive integers. Default 1 and 20, `per_page` is capped at 100 |
+| `page`, `per_page` | `?page=2&per_page=50` | Positive integers. Default 1 and 10, `per_page` is capped at 100 |
 | `sort` | `?sort=-created_at,name` | `-` = descending. The primary key is always the last tie-breaker, so paging is stable |
 | `from`, `to` | `?from=2026-01-01&to=2026-01-31` | Range on `created_at`, `to` inclusive. A date or an RFC 3339 timestamp, UTC |
 | `<column>` | `?name=admin` | Equality filter; only columns the resource lists as filterable |

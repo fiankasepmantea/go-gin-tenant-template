@@ -79,6 +79,9 @@ func (h *Handler) RegisterRoutes(rg *gin.RouterGroup) {
 	g.POST("", h.create)
 	g.PATCH("/:id", h.update)
 	g.DELETE("/:id", h.remove)
+	g.POST("/:id/transfer", h.transfer)
+	g.POST("/:id/promote", h.promote)
+	g.POST("/:id/demote", h.demote)
 	g.POST("/:id/password", h.setPassword)
 	g.PUT("/:id/avatar", h.putPicture)
 	g.DELETE("/:id/avatar", h.deletePicture)
@@ -108,6 +111,9 @@ func (h *Handler) Document(d *openapi.Doc) {
 	d.Add(openapi.Op{Method: "GET", Path: h.base + "/:id", Summary: "Get a user", Tag: tag, Result: u})
 	d.Add(openapi.Op{Method: "POST", Path: h.base, Summary: "Create a user in the tenant", Tag: tag, Body: createInput{}, Result: u, Status: 201})
 	d.Add(openapi.Op{Method: "PATCH", Path: h.base + "/:id", Summary: "Change a user (send only what changes; group_id \"\" removes the group; group_rank is 0-1000; unit_id \"\" removes the unit; position_id \"\" removes the position and a new position sets group_rank unless it is sent; extra_group_ids replaces the extra groups of a person with two roles). Deactivating ends the sessions", Tag: tag, Body: updateInput{}, Result: u})
+	d.Add(openapi.Op{Method: "POST", Path: h.base + "/:id/transfer", Summary: "Transfer (Mutasi): move a user to another unit and/or group; the level stays", Tag: tag, Body: transferInput{}, Result: u})
+	d.Add(openapi.Op{Method: "POST", Path: h.base + "/:id/promote", Summary: "Promote (Naik jabatan): a position with a higher level than the user has now; the level follows the position", Tag: tag, Body: levelInput{}, Result: u})
+	d.Add(openapi.Op{Method: "POST", Path: h.base + "/:id/demote", Summary: "Demote (Turun jabatan): a position with a lower level than the user has now; the level follows the position", Tag: tag, Body: levelInput{}, Result: u})
 	d.Add(openapi.Op{Method: "DELETE", Path: h.base + "/:id", Summary: "Delete a user and end the sessions", Tag: tag, Kind: openapi.Message})
 	d.Add(openapi.Op{Method: "GET", Path: h.base + "/import/template", Summary: "Download the .xlsx template for importing users", Tag: tag, Binary: true})
 	d.Add(openapi.Op{Method: "POST", Path: h.base + "/import", Tag: tag, Result: ImportResult{}, Status: 200,
@@ -172,7 +178,56 @@ func (h *Handler) update(c *gin.Context) {
 	if !request.BindJSON(c, &in, 0) {
 		return
 	}
-	u, err := h.svc.Update(c.Request.Context(), h.actor(c), id, Changes(in))
+	u, err := h.svc.UpdateProfile(c.Request.Context(), h.actor(c), id, Changes(in))
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	response.OK(c, u)
+}
+
+type transferInput struct {
+	UnitID  *string `json:"unit_id" binding:"omitempty,uuid"`
+	GroupID *string `json:"group_id" binding:"omitempty,uuid"`
+}
+
+type levelInput struct {
+	PositionID string  `json:"position_id" binding:"required,uuid"`
+	GroupID    *string `json:"group_id" binding:"omitempty,uuid"`
+}
+
+// transfer moves a user to another unit and/or group (the action Mutasi).
+func (h *Handler) transfer(c *gin.Context) {
+	id, ok := request.UUIDParam(c, "id")
+	if !ok {
+		return
+	}
+	var in transferInput
+	if !request.BindJSON(c, &in, 0) {
+		return
+	}
+	u, err := h.svc.Move(c.Request.Context(), h.actor(c), id, in.UnitID, in.GroupID)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	response.OK(c, u)
+}
+
+func (h *Handler) promote(c *gin.Context) { h.level(c, true) }
+func (h *Handler) demote(c *gin.Context)  { h.level(c, false) }
+
+// level gives a user a position with a higher (promote) or lower (demote) level.
+func (h *Handler) level(c *gin.Context, up bool) {
+	id, ok := request.UUIDParam(c, "id")
+	if !ok {
+		return
+	}
+	var in levelInput
+	if !request.BindJSON(c, &in, 0) {
+		return
+	}
+	u, err := h.svc.ChangeLevel(c.Request.Context(), h.actor(c), id, in.PositionID, in.GroupID, up)
 	if err != nil {
 		h.fail(c, err)
 		return
@@ -237,7 +292,16 @@ func failUser(c *gin.Context, err error) {
 	case errors.Is(err, ErrOutsideUnit):
 		response.Abort(c, response.CodeForbidden, "You can only manage users of your own unit and the units below it.")
 	case errors.Is(err, ErrAboveRank):
-		response.Abort(c, response.CodeForbidden, "The level of the user must be below your own level (the level of the position, or of the group, is above it).")
+		response.Abort(c, response.CodeAboveRank, "The level of the user must be below your own level (the level of the position, or of the group, is above it).")
+	case errors.Is(err, ErrUseCareerAction):
+		response.Abort(c, response.CodeForbidden, "Moving a user or changing the level is done with Transfer, Promote or Demote, which need their own permission.")
+	case errors.Is(err, ErrWrongDirection):
+		response.Fail(c, &response.Error{
+			Code: response.CodeValidationFailed, Message: "A promotion needs a higher level than the user has now, a demotion a lower one.",
+			Details: []response.FieldError{{Field: "position_id", Rule: "direction"}},
+		})
+	case errors.Is(err, ErrPositionTaken):
+		response.Abort(c, response.CodePositionTaken, "The unit already has the most users this position allows.")
 	case errors.Is(err, ErrWeakPassword):
 		rule, msg := "min", "The password is too short."
 		if errors.Is(err, password.ErrTooLong) {

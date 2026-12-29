@@ -138,6 +138,8 @@ func (im *Importer) ImportAs(ctx context.Context, actorID string, data []byte, d
 				return nil, newImportError([]RowError{{Line: rows[i].Line, Field: "group_rank", Rule: "outside"}})
 			case errors.Is(err, ErrOutsideGroup):
 				return nil, newImportError([]RowError{{Line: rows[i].Line, Field: "group", Rule: "outside"}})
+			case errors.Is(err, ErrPositionTaken):
+				return nil, newImportError([]RowError{{Line: rows[i].Line, Field: "position", Rule: "taken"}})
 			}
 			if errors.Is(err, core.ErrConflict) { // someone created the same user after the check
 				return nil, newImportError([]RowError{{Line: rows[i].Line, Field: "username", Rule: "taken"}})
