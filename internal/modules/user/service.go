@@ -621,7 +621,7 @@ func (s *Service) Move(ctx context.Context, actorID, id string, unitID, groupID 
 	if unitID == nil && groupID == nil {
 		return nil, core.ErrInvalidInput
 	}
-	return s.Update(ctx, actorID, id, Changes{UnitID: unitID, GroupID: groupID})
+	return s.update(ctx, actorID, id, Changes{UnitID: unitID, GroupID: groupID}, KindTransfer)
 }
 
 // ChangeLevel is the action Promote (up true) or Demote: a new position whose level is above, or below, the level
@@ -642,12 +642,22 @@ func (s *Service) ChangeLevel(ctx context.Context, actorID, id, positionID strin
 	if up && level <= target.GroupRank || !up && level >= target.GroupRank {
 		return nil, ErrWrongDirection
 	}
-	return s.Update(ctx, actorID, id, Changes{PositionID: &positionID, GroupID: groupID})
+	kind := KindDemotion
+	if up {
+		kind = KindPromotion
+	}
+	return s.update(ctx, actorID, id, Changes{PositionID: &positionID, GroupID: groupID}, kind)
 }
 
 // Update changes the given fields. Deactivating a user ends their sessions; the caller (actorID) cannot
 // deactivate themselves.
 func (s *Service) Update(ctx context.Context, actorID, id string, ch Changes) (*User, error) {
+	return s.update(ctx, actorID, id, ch, "")
+}
+
+// update is Update with the kind of the history row: "" derives it from what changed, the actions Transfer,
+// Promote and Demote say it (a promotion that also gives another group is still a promotion).
+func (s *Service) update(ctx context.Context, actorID, id string, ch Changes, kind string) (*User, error) {
 	deactivate := ch.IsActive != nil && !*ch.IsActive
 	if deactivate && actorID == id {
 		return nil, ErrOwnAccount
@@ -770,7 +780,7 @@ func (s *Service) Update(ctx context.Context, actorID, id string, ch Changes) (*
 		return nil, err
 	}
 	if before != nil {
-		if t, moved := transferOf(before, after, actorID, s.now()); moved {
+		if t, moved := transferOf(before, after, actorID, kind, s.now()); moved {
 			if err := s.store.RecordTransfer(ctx, t); err != nil {
 				return nil, err
 			}

@@ -89,7 +89,7 @@ To create many users at once from a spreadsheet, see [users-import.md](users-imp
 
 ## Changes of career
 
-Every change of unit, group, position or level adds a row to the history (`GET /users/:id/transfers`) with `kind`: `transfer` (unit or group changed), `promotion` or `demotion` (level up or down) and `position` (only the position changed), the names before and after (`from_*`/`to_*` for unit, group, position) and the levels (`from_rank`, `to_rank`), and `changed_by_name`. A user below can never be given a level equal to or above the level of the one who changes them (403, code `above_rank`). The default page size of every list is 10.
+Every change of unit, group, position or level adds a row to the history (`GET /users/:id/transfers`) with `kind`: the action that was used (`transfer`, `promotion` or `demotion`: a promotion that also gives another group is still a promotion), or, for a plain edit by an administrator, derived from what changed (`transfer` when the unit or group changed, `promotion` or `demotion` when the level changed, `position` when only the position changed), the names before and after (`from_*`/`to_*` for unit, group, position) and the levels (`from_rank`, `to_rank`), and `changed_by_name`. A user below can never be given a level equal to or above the level of the one who changes them (403, code `above_rank`). The default page size of every list is 10.
 
 `PATCH /units/:id` also accepts `code`: digits only, not related by prefix to another unit (400), not already used (409); the codes of the units below follow the change.
 
