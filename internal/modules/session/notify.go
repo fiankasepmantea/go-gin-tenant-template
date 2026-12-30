@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/mailer"
+	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/whatsapp"
 )
 
 // ResetNotice is what a user needs to finish a password reset.
@@ -92,4 +93,62 @@ func displayName(in ResetNotice) string {
 		return s
 	}
 	return "there"
+}
+
+// OTPNotifier delivers one-time codes by e-mail or WhatsApp. wa may be nil: then only e-mail works.
+type OTPNotifier struct {
+	mail    mailer.Mailer
+	wa      whatsapp.Sender
+	appName string
+	now     func() time.Time
+}
+
+// NewOTPNotifier creates the notifier. m is required, wa optional.
+func NewOTPNotifier(m mailer.Mailer, wa whatsapp.Sender, appName string) (*OTPNotifier, error) {
+	if m == nil {
+		return nil, errors.New("session: a mailer is required")
+	}
+	if strings.TrimSpace(appName) == "" {
+		appName = "the application"
+	}
+	return &OTPNotifier{mail: m, wa: wa, appName: appName, now: time.Now}, nil
+}
+
+func otpReason(purpose string) string {
+	switch purpose {
+	case PurposeForgot:
+		return "reset your password"
+	case PurposeChange:
+		return "confirm the change of your password"
+	default:
+		return "confirm your new e-mail address or number"
+	}
+}
+
+// SendOTP sends the code.
+func (n *OTPNotifier) SendOTP(ctx context.Context, in OTPNotice) error {
+	minutes := int(in.ExpiresAt.Sub(n.now()).Round(time.Minute) / time.Minute)
+	if minutes < 1 {
+		minutes = 1
+	}
+	body := fmt.Sprintf("%s: your code to %s is %s. It works once and expires in %d minutes. Never share it with anyone.",
+		n.appName, otpReason(in.Purpose), in.Code, minutes)
+	switch in.Channel {
+	case ChannelWhatsApp:
+		if n.wa == nil {
+			return errors.New("session: WhatsApp is not set up")
+		}
+		return n.wa.Send(ctx, in.Destination, body)
+	case ChannelEmail:
+		name := "there"
+		if s := strings.TrimSpace(in.Name); s != "" && !strings.ContainsAny(s, "\r\n") {
+			name = s
+		}
+		return n.mail.Send(ctx, mailer.Message{
+			To:      []string{in.Destination},
+			Subject: "Your code — " + n.appName,
+			Text:    "Hello " + name + ",\n\n" + body + "\n\nIf you did not ask for this, ignore this message.\n",
+		})
+	}
+	return ErrBadChannel
 }

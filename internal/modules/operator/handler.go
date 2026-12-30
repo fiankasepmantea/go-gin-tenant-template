@@ -63,6 +63,8 @@ func NewHandler(svc *Service, keyHash string, limiter *ratelimit.Limiter) (*Hand
 //
 //	GET  /operator/tenants                  every tenant with its contract
 //	GET  /operator/tenants/due?within=30    active tenants whose contract ends within N days
+//	POST /operator/tenants                  create a tenant with its first administrator
+//	PATCH /operator/tenants/:code           rename a tenant
 //	PUT  /operator/tenants/:code/contract   set the contract
 //	POST /operator/tenants/:code/suspend    suspend
 //	POST /operator/tenants/:code/resume     resume
@@ -72,6 +74,8 @@ func (h *Handler) RegisterRoutes(rg *gin.RouterGroup) {
 	g := rg.Group("/operator", h.authenticate)
 	g.GET("/tenants", h.list)
 	g.GET("/tenants/due", h.due)
+	g.POST("/tenants", h.create)
+	g.PATCH("/tenants/:code", h.rename)
 	g.PUT("/tenants/:code/contract", h.setContract)
 	g.POST("/tenants/:code/suspend", h.suspend)
 	g.POST("/tenants/:code/resume", h.resume)
@@ -80,6 +84,16 @@ func (h *Handler) RegisterRoutes(rg *gin.RouterGroup) {
 
 type enforceResult struct {
 	Suspended []string `json:"suspended"`
+}
+
+type createRequest struct {
+	Code  string     `json:"code" binding:"required,min=2,max=63"`
+	Name  string     `json:"name" binding:"required,max=200"`
+	Admin AdminInput `json:"admin" binding:"required"`
+}
+
+type renameRequest struct {
+	Name string `json:"name" binding:"required,max=200"`
 }
 
 type suspendRequest struct {
@@ -98,6 +112,10 @@ func (h *Handler) Document(d *openapi.Doc) {
 	d.Add(openapi.Op{Method: "GET", Path: h.base + "/operator/tenants/due", Tag: tag, Result: View{}, Kind: openapi.List,
 		Query:   []openapi.Param{{Name: "within", Description: "days (default 30)"}},
 		Summary: auth + "Active tenants whose contract ends within N days or already ended"})
+	d.Add(openapi.Op{Method: "POST", Path: h.base + "/operator/tenants", Tag: tag, Body: createRequest{}, Result: View{}, Status: 201,
+		Summary: auth + "Create a tenant with its first administrator (group admin with full access); the tenant starts without a contract end"})
+	d.Add(openapi.Op{Method: "PATCH", Path: h.base + "/operator/tenants/:code", Tag: tag, Body: renameRequest{}, Result: View{},
+		Summary: auth + "Rename a tenant"})
 	d.Add(openapi.Op{Method: "PUT", Path: h.base + "/operator/tenants/:code/contract", Tag: tag, Body: ContractInput{}, Result: View{},
 		Summary: auth + "Set the contract of a tenant; fields left out are kept, an empty date clears it"})
 	d.Add(openapi.Op{Method: "POST", Path: h.base + "/operator/tenants/:code/suspend", Tag: tag, Body: suspendRequest{}, Kind: openapi.Message,
@@ -135,8 +153,12 @@ func (h *Handler) fail(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, ErrInvalid):
 		response.Abort(c, response.CodeValidationFailed, strings.TrimPrefix(err.Error(), ErrInvalid.Error()+": "))
+	case errors.Is(err, ErrOnboardingOff):
+		response.Abort(c, response.CodeNotFound, "Creating tenants is not enabled.")
 	case errors.Is(err, core.ErrNotFound):
 		response.Abort(c, response.CodeNotFound, "")
+	case errors.Is(err, core.ErrConflict):
+		response.Abort(c, response.CodeConflict, "A tenant with this code, or this username or e-mail address, already exists.")
 	default:
 		response.Fail(c, err)
 	}
@@ -223,4 +245,30 @@ func (h *Handler) enforce(c *gin.Context) {
 		done = []string{}
 	}
 	response.OK(c, enforceResult{Suspended: done})
+}
+
+func (h *Handler) create(c *gin.Context) {
+	var req createRequest
+	if !bind(c, &req) {
+		return
+	}
+	v, err := h.svc.Create(c.Request.Context(), req.Code, req.Name, req.Admin)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	response.Created(c, v)
+}
+
+func (h *Handler) rename(c *gin.Context) {
+	var req renameRequest
+	if !bind(c, &req) {
+		return
+	}
+	v, err := h.svc.Rename(c.Request.Context(), c.Param("code"), req.Name)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	response.OK(c, v)
 }

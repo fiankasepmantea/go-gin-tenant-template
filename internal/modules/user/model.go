@@ -39,9 +39,11 @@ type User struct {
 	// filled in lists and single reads for the user who asked; it is not a column.
 	CanManage bool `gorm:"-" json:"can_manage"`
 	// GroupName is filled by the repository when users are read (nil: no group). It is not a column.
-	GroupName    *string        `gorm:"-" json:"group_name"`
-	Username     string         `gorm:"column:username" json:"username"`
-	Email        string         `gorm:"column:email" json:"email"`
+	GroupName *string `gorm:"-" json:"group_name"`
+	Username  string  `gorm:"column:username" json:"username"`
+	Email     string  `gorm:"column:email" json:"email"`
+	// Phone is the WhatsApp number in E.164 form (+628...), empty when none. It receives one-time codes.
+	Phone        string         `gorm:"column:phone" json:"phone"`
 	Name         string         `gorm:"column:name" json:"name"`
 	PasswordHash string         `gorm:"column:password_hash" json:"-"`
 	IsActive     bool           `gorm:"column:is_active" json:"is_active"`

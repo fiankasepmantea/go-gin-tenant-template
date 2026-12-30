@@ -84,6 +84,18 @@ func (f *fakeResets) InvalidateForUser(_ context.Context, userID string, at time
 	return nil
 }
 
+type fakeChanges struct {
+	mu   sync.Mutex
+	rows []PasswordChange
+}
+
+func (f *fakeChanges) Record(_ context.Context, c *PasswordChange) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.rows = append(f.rows, *c)
+	return nil
+}
+
 type fakeNotifier struct {
 	mu   sync.Mutex
 	sent []ResetNotice
@@ -109,10 +121,11 @@ func (f *fakeNotifier) last(t *testing.T) ResetNotice {
 
 type accountFixture struct {
 	*fixture
-	acct   *Account
-	resets *fakeResets
-	notify *fakeNotifier
-	clock  *time.Time
+	acct    *Account
+	resets  *fakeResets
+	changes *fakeChanges
+	notify  *fakeNotifier
+	clock   *time.Time
 }
 
 func newAccountFixture(t *testing.T, withLimiter bool) *accountFixture {
@@ -122,12 +135,12 @@ func newAccountFixture(t *testing.T, withLimiter bool) *accountFixture {
 	f.alice.Name = "Alice A"
 	f.platformAdmin.Email = "root@x.test"
 	now := f.now
-	af := &accountFixture{fixture: f, resets: &fakeResets{rows: map[string]*PasswordReset{}}, notify: &fakeNotifier{}, clock: &now}
+	af := &accountFixture{fixture: f, resets: &fakeResets{rows: map[string]*PasswordReset{}}, changes: &fakeChanges{}, notify: &fakeNotifier{}, clock: &now}
 
 	deps := AccountDeps{
 		Tx:      func(ctx context.Context, _ string, fn func(context.Context) error) error { return fn(ctx) },
 		Tenants: fakeTenants{"tokoa": f.tenantA, "tokob": f.tenantB}, Users: f.users, Tokens: f.tokens,
-		Resets: af.resets, Hasher: f.hasher, Notifier: af.notify,
+		Resets: af.resets, Changes: af.changes, Hasher: f.hasher, Notifier: af.notify,
 		Limits: Limits{Attempts: 3, Window: time.Minute},
 		Now:    func() time.Time { return now },
 	}
@@ -427,5 +440,48 @@ func TestChangePassword_UnavailableAccountAndRateLimit(t *testing.T) {
 func TestNewAccount_Validation(t *testing.T) {
 	if _, err := NewAccount(AccountDeps{}); err == nil {
 		t.Fatal("missing dependencies must be refused")
+	}
+}
+
+func TestPasswordHistory_ResetAndChangeAreTold(t *testing.T) {
+	a := newAccountFixture(t, false)
+	ctx := context.Background()
+
+	// forgot password: asking writes password_resets only; the history gets a row when the reset is completed
+	a.request(t, "tokoa", "alice")
+	if len(a.changes.rows) != 0 {
+		t.Fatalf("a request alone is no change: %+v", a.changes.rows)
+	}
+	if err := a.acct.ResetPassword(ctx, a.notify.last(t).Token, newPassword, "10.0.0.9"); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.changes.rows) != 1 {
+		t.Fatalf("rows = %+v", a.changes.rows)
+	}
+	if r := a.changes.rows[0]; r.Kind != ChangeReset || r.UserID != a.alice.ID || r.ChangedBy != nil || r.IPAddress != "10.0.0.9" {
+		t.Fatalf("reset row = %+v", r)
+	}
+
+	// signed-in change: its own kind, made by the user
+	in := ChangeInput{UserID: a.alice.ID, TenantID: a.tenantA.ID, Level: auth.LevelTenant, Current: newPassword, New: "yet-another-password-3", IP: "10.0.0.7"}
+	if err := a.acct.ChangePassword(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.changes.rows) != 2 {
+		t.Fatalf("rows = %+v", a.changes.rows)
+	}
+	r := a.changes.rows[1]
+	if r.Kind != ChangeSelf || r.ChangedBy == nil || *r.ChangedBy != a.alice.ID || r.IPAddress != "10.0.0.7" {
+		t.Fatalf("change row = %+v", r)
+	}
+
+	// a refused change leaves no history
+	bad := in
+	bad.Current = "not the password"
+	if err := a.acct.ChangePassword(ctx, bad); !errors.Is(err, ErrWrongPassword) {
+		t.Fatalf("err = %v", err)
+	}
+	if len(a.changes.rows) != 2 {
+		t.Fatalf("a refused change must not be recorded: %+v", a.changes.rows)
 	}
 }

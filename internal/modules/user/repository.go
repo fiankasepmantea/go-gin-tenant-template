@@ -111,6 +111,19 @@ func (r *Repository) SetPasswordHash(ctx context.Context, u *User, hash string) 
 	return r.Update(ctx, u.ID, map[string]any{"password_hash": hash})
 }
 
+// UpdateContact sets the e-mail address and/or the WhatsApp number of a tenant user (nil keeps the value). An address
+// or number that another user has returns core.ErrConflict.
+func (r *Repository) UpdateContact(ctx context.Context, userID string, email, phone *string) error {
+	fields := map[string]any{}
+	if email != nil {
+		fields["email"] = *email
+	}
+	if phone != nil {
+		fields["phone"] = *phone
+	}
+	return r.Update(ctx, userID, fields)
+}
+
 // CreatePlatform creates a platform admin. It only succeeds in a platform-level session (guarded by RLS and a database CHECK).
 func (r *Repository) CreatePlatform(ctx context.Context, u *User) error {
 	u.ID = idgen.New()

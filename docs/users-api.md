@@ -7,8 +7,8 @@ created with the CLI (`tenantctl user create`).
 |---|---|---|
 | GET | `/users` | list users, each with `group_name` (filters `username`, `email`, `name` (contain the text, ignoring case; `%` and `_` are plain characters), `is_active`, `group_id`, `unit_id`; sort `username`, `email`, `name`, `created_at`; `page`, `per_page`, `from`, `to`) |
 | GET | `/users/:id` | one user |
-| POST | `/users` | create a user: `username`, `email`, `name`, `password` (at least 10 characters), `group_id` (optional), `is_active` (default true) |
-| PATCH | `/users/:id` | change `email`, `name`, `group_id` (`""` removes the user from the group), `is_active` |
+| POST | `/users` | create a user: `username`, `email`, `phone` (optional WhatsApp number; `0812...` or `+62812...`, stored as `+62812...`, unique per tenant, 422 when invalid), `name`, `password` (at least 10 characters), `group_id` (optional), `is_active` (default true) |
+| PATCH | `/users/:id` | change `email`, `phone` (`""` removes it), `name`, `group_id` (`""` removes the user from the group), `is_active` |
 | DELETE | `/users/:id` | delete (soft delete) |
 | POST | `/users/:id/password` | an administrator sets a new password: `{"password": "..."}` |
 

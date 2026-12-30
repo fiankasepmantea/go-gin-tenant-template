@@ -38,18 +38,21 @@ import (
 
 // Deps are the things the modules need. For listing routes every field may be left empty.
 type Deps struct {
-	Log       *slog.Logger
-	DB        *gorm.DB
-	Router    *database.Router // nil: every tenant is in DB
-	Tokens    *auth.Manager
-	Sessions  *session.Service
-	Account   *session.Account // nil: no password endpoints
-	Resolver  tenantctx.Resolver
-	RBAC      rbac.Options
-	Hasher    *password.Hasher // hashes the passwords of users created through the API
-	Storage   storage.Store    // content of uploaded files (nil: only listing routes)
-	MaxUpload int64            // largest upload in bytes (0: file.DefaultMaxBytes)
-	MaxAPK    int64            // largest app package in bytes (0: appversion.DefaultMaxPackageBytes)
+	Log      *slog.Logger
+	DB       *gorm.DB
+	Router   *database.Router // nil: every tenant is in DB
+	Tokens   *auth.Manager
+	Sessions *session.Service
+	Account  *session.Account // nil: no password endpoints
+	Resolver tenantctx.Resolver
+	// TenantGate refuses the requests of a suspended tenant or one whose contract ended, also with access tokens that
+	// are still valid. nil: no check (listing routes, tests).
+	TenantGate middleware.TenantGate
+	RBAC       rbac.Options
+	Hasher     *password.Hasher // hashes the passwords of users created through the API
+	Storage    storage.Store    // content of uploaded files (nil: only listing routes)
+	MaxUpload  int64            // largest upload in bytes (0: file.DefaultMaxBytes)
+	MaxAPK     int64            // largest app package in bytes (0: appversion.DefaultMaxPackageBytes)
 
 	// Operator is the platform API (/operator/*). It is registered only when both are set.
 	Operator        *operator.Service
@@ -67,6 +70,9 @@ type Deps struct {
 // middleware and append it below.
 func Modules(d Deps) []rest.Module {
 	authn := middleware.Authenticate(d.Tokens)
+	if d.TenantGate != nil {
+		authn = middleware.Then(authn, middleware.TenantActive(d.TenantGate))
+	}
 	rbacSvc := rbac.NewService(endpoint.NewRepository(d.DB), rbac.NewRepository(d.DB), d.RBAC)
 	chain := []gin.HandlerFunc{authn, tenantTx(d), middleware.Authorize(rbacSvc, d.Log)}
 
@@ -173,7 +179,7 @@ func Routes(modules []rest.Module) []endpoint.Route {
 // It also returns the chain with the scope middleware added, for the modules of the structure.
 func userModule(d Deps, chain []gin.HandlerFunc, files *file.Service) (*user.Handler, *user.SelfHandler, []gin.HandlerFunc) {
 	users := user.NewRepository(d.DB)
-	svc := user.NewService(users, session.NewRepository(d.DB), d.Hasher).WithPictures(pictures{files: files})
+	svc := user.NewService(users, session.NewRepository(d.DB), d.Hasher).WithPictures(pictures{files: files}).WithPasswordLog(session.NewChangeRepository(d.DB))
 	groups := group.NewRepository(d.DB)
 	lookup := func(ctx context.Context, name string) (string, error) {
 		g, err := groups.FindByName(ctx, name)

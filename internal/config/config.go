@@ -32,6 +32,7 @@ type Config struct {
 	Proxy    Proxy
 	SMTP     SMTP
 	Password Password
+	OTP      OTP
 	GRPC     GRPC
 	TenantDB TenantDB
 	Metrics  Metrics
@@ -172,6 +173,17 @@ type Password struct {
 	ResetURL string        // front end page; placeholders {token} and {tenant}; empty = the e-mail carries the token
 }
 
+// OTP holds the settings of one-time codes (forgot password, password change, change of e-mail address or number).
+// The codes go by e-mail (SMTP) and, when WHATSAPP_WEBHOOK_URL is set, by WhatsApp through a provider you choose.
+type OTP struct {
+	TTL             time.Duration // how long a code works
+	RequireOnChange bool          // changing the password while signed in needs a code
+	WhatsAppURL     string        // webhook that takes {"to": "+62...", "message": "..."}; empty = WhatsApp is off
+	WhatsAppToken   string        // sent in the auth header; never logged
+	WhatsAppHeader  string        // default Authorization
+	WhatsAppScheme  string        // default Bearer; "-" sends the token alone
+}
+
 // ValidateGRPC checks the settings only cmd/grpc needs. In production the server must use TLS, unless
 // GRPC_ALLOW_PLAINTEXT=true says that something else (a service mesh) encrypts the connection.
 func (c *Config) ValidateGRPC() error {
@@ -302,6 +314,14 @@ func fromEnv() (*Config, error) {
 			ResetTTL: l.dur("PASSWORD_RESET_TTL", 30*time.Minute),
 			ResetURL: l.str("PASSWORD_RESET_URL", ""),
 		},
+		OTP: OTP{
+			TTL:             l.dur("OTP_TTL", 10*time.Minute),
+			RequireOnChange: l.bool("OTP_REQUIRE_ON_PASSWORD_CHANGE", false),
+			WhatsAppURL:     l.str("WHATSAPP_WEBHOOK_URL", ""),
+			WhatsAppToken:   l.str("WHATSAPP_WEBHOOK_TOKEN", ""),
+			WhatsAppHeader:  l.str("WHATSAPP_WEBHOOK_AUTH_HEADER", ""),
+			WhatsAppScheme:  l.str("WHATSAPP_WEBHOOK_AUTH_SCHEME", ""),
+		},
 		TenantDB: TenantDB{
 			URLs:         l.tenantDBURLs(),
 			MaxOpenConns: l.int("TENANT_DB_MAX_OPEN_CONNS", 10),
@@ -431,6 +451,17 @@ func (c *Config) validateServices() []error {
 	}
 	if c.Password.ResetTTL < 5*time.Minute || c.Password.ResetTTL > 24*time.Hour {
 		errs = append(errs, errors.New("PASSWORD_RESET_TTL must be between 5m and 24h"))
+	}
+	if c.OTP.TTL < time.Minute || c.OTP.TTL > time.Hour {
+		errs = append(errs, errors.New("OTP_TTL must be between 1m and 1h"))
+	}
+	if c.OTP.WhatsAppURL != "" {
+		u, err := url.Parse(c.OTP.WhatsAppURL)
+		if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
+			errs = append(errs, errors.New("WHATSAPP_WEBHOOK_URL must be an https URL"))
+		} else if c.IsProduction() && u.Scheme != "https" {
+			errs = append(errs, errors.New("WHATSAPP_WEBHOOK_URL must use https in production"))
+		}
 	}
 	if c.Password.ResetURL != "" {
 		u, err := url.Parse(strings.NewReplacer("{token}", "x", "{tenant}", "x").Replace(c.Password.ResetURL))

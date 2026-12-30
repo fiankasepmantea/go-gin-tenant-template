@@ -25,6 +25,8 @@ Table rules (see `docs/multi-tenancy.md`): `{table}_id uuid` (UUID v7), `{table}
 | 7 | `app_versions` | global, no RLS |
 | 8 | `endpoints.scope` | `tenant` or `platform`: which token level may use the endpoint |
 | 9 | `password_resets` | password reset requests (token hash, expiry, single use), RLS |
+| 26 | `users.phone`, `otp_codes` | WhatsApp number of a user (E.164, unique per tenant) and the one-time codes (hash, purpose, channel, attempts, expiry), RLS |
+| 25 | `password_changes` | history of completed password changes (`change`, `reset`, `admin`), RLS; `password_resets` stays the forgot-password requests |
 | 24 | `positions.max_per_unit` | replaces `unique_per_unit` (yes/no) by the most holders of a position in one unit, 0 for no limit; the column is changed in place |
 | 23 | every table | rebuilt so the columns read in one order (`<table>_id`, `<table>_unique`, `tenant_id`, the other columns, `created_at`, `updated_at`, `deleted_at`); adds `positions.unique_per_unit` (since 24: `max_per_unit`) and the career columns of `user_transfers` (`kind`, `from_position_name`, `to_position_name`, `from_rank`, `to_rank`). The rows are copied; take a backup first. `down` removes the new columns only |
 | 21 | `positions`, `users.position_id` | the master list of jobs of a tenant, each with a level 0-1000; a user holds one position and takes its level; see `docs/positions.md` |

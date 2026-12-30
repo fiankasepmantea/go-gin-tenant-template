@@ -16,6 +16,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/app"
+	"github.com/fiankasepmantea/go-gin-tenant-template/internal/cli"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/config"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/operator"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/session"
@@ -30,6 +31,7 @@ import (
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/ratelimit"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/storage"
 	tenantctx "github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/tenant"
+	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/whatsapp"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/transport/rest"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/transport/rest/openapi"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/version"
@@ -115,8 +117,9 @@ func run() error {
 		tenantctx.SubdomainResolver{BaseDomain: cfg.Tenant.BaseDomain},
 		tenantctx.HeaderResolver{Name: cfg.Tenant.Header},
 	)
-	ops := operator.NewService(db, router.InTenantTx, nil, log)
-	modules := app.Modules(app.Deps{Log: log, DB: db, Router: router, Tokens: tokens, Sessions: sessions, Account: account, Resolver: resolver, Hasher: hasher,
+	gate := tenant.NewGate(tenant.NewRepository(db), nil)
+	ops := operator.NewService(db, router.InTenantTx, nil, log).WithOnboarder(cli.NewProvisionerWithRouter(router, hasher, ""))
+	modules := app.Modules(app.Deps{Log: log, DB: db, Router: router, Tokens: tokens, Sessions: sessions, Account: account, Resolver: resolver, Hasher: hasher, TenantGate: gate,
 		Storage: blobs, MaxUpload: cfg.Storage.MaxUploadBytes(), MaxAPK: cfg.Storage.MaxAPKBytes(),
 		Operator: ops, OperatorKeyHash: cfg.Operator.KeySHA256, OperatorLimiter: limiter})
 	if cfg.Operator.KeySHA256 == "" {
@@ -246,12 +249,34 @@ func newAccount(cfg *config.Config, log *slog.Logger, db *gorm.DB, router *datab
 	if err != nil {
 		return nil, err
 	}
+	// One-time codes: e-mail always (the log mailer without SMTP), WhatsApp when a webhook is configured. Without
+	// a webhook the code is only logged outside production, so a developer can read it.
+	var wa whatsapp.Sender
+	if cfg.OTP.WhatsAppURL != "" {
+		w, err := whatsapp.NewWebhook(whatsapp.Config{
+			URL: cfg.OTP.WhatsAppURL, Token: cfg.OTP.WhatsAppToken, AuthHeader: cfg.OTP.WhatsAppHeader, AuthScheme: cfg.OTP.WhatsAppScheme,
+		})
+		if err != nil {
+			return nil, err
+		}
+		wa = w
+	} else if !cfg.IsProduction() {
+		wa = whatsapp.LogSender{Log: log, ShowBody: true}
+	}
+	otpSender, err := session.NewOTPNotifier(m, wa, cfg.Password.AppName)
+	if err != nil {
+		return nil, err
+	}
 	return session.NewAccount(session.AccountDeps{
-		Tx:       router.InTenantTx,
-		Tenants:  tenant.NewRepository(db),
-		Users:    user.NewRepository(db),
-		Tokens:   session.NewRepository(db),
-		Resets:   session.NewResetRepository(db),
+		Tx:        router.InTenantTx,
+		Tenants:   tenant.NewRepository(db),
+		Users:     user.NewRepository(db),
+		Tokens:    session.NewRepository(db),
+		Resets:    session.NewResetRepository(db),
+		Changes:   session.NewChangeRepository(db),
+		OTPs:      session.NewOTPRepository(db),
+		OTPSender: otpSender, OTPTTL: cfg.OTP.TTL, RequireOTPOnChange: cfg.OTP.RequireOnChange,
+		Contacts: user.NewRepository(db),
 		Hasher:   hasher,
 		Notifier: notifier,
 		Limiter:  limiter,

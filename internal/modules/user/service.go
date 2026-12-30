@@ -12,6 +12,7 @@ import (
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/scope"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/password"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/tenant"
+	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/whatsapp"
 )
 
 var (
@@ -283,6 +284,7 @@ type Hasher interface {
 type CreateInput struct {
 	Username  string
 	Email     string
+	Phone     string // WhatsApp number in any common form; stored as +62...
 	Name      string
 	Password  string
 	GroupID   *string // nil: no group
@@ -299,6 +301,7 @@ type CreateInput struct {
 // group and the unit.
 type Changes struct {
 	Email     *string
+	Phone     *string // "" removes the number
 	Name      *string
 	GroupID   *string
 	GroupRank *int
@@ -313,11 +316,23 @@ type Changes struct {
 // Service holds the business rules of the users of a tenant. The handler calls the service, the service calls
 // the repository. The tenant comes from the context, never from the input.
 type Service struct {
+	changes  PasswordLog // nil: password changes by an administrator are not recorded
 	store    Store
 	sessions Sessions
 	hasher   Hasher
 	pictures Pictures // nil: pictures are off
 	now      func() time.Time
+}
+
+// PasswordLog records that an administrator set the password of a user. session.ChangeRepository satisfies it.
+type PasswordLog interface {
+	RecordFor(ctx context.Context, userID, changedBy, kind, ip string) error
+}
+
+// WithPasswordLog turns on the history of the passwords set by an administrator.
+func (s *Service) WithPasswordLog(l PasswordLog) *Service {
+	s.changes = l
+	return s
 }
 
 // NewService creates the service.
@@ -529,7 +544,7 @@ func (s *Service) SetPasswordAs(ctx context.Context, actorID, id, plain string) 
 	if err := s.requireVisible(ctx, v, id); err != nil {
 		return err
 	}
-	return s.SetPassword(ctx, id, plain)
+	return s.setPassword(ctx, actorID, id, plain)
 }
 
 // Create checks the password policy, hashes the password and stores the user.
@@ -541,9 +556,14 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*User, error) {
 	if err != nil {
 		return nil, err
 	}
+	phone, err := normalizePhone(in.Phone)
+	if err != nil {
+		return nil, err
+	}
 	u := &User{
 		Username:     strings.TrimSpace(in.Username),
 		Email:        strings.TrimSpace(in.Email),
+		Phone:        phone,
 		Name:         strings.TrimSpace(in.Name),
 		PasswordHash: hash,
 		GroupID:      in.GroupID,
@@ -723,6 +743,13 @@ func (s *Service) update(ctx context.Context, actorID, id string, ch Changes, ki
 	if ch.Email != nil {
 		fields["email"] = strings.TrimSpace(*ch.Email)
 	}
+	if ch.Phone != nil {
+		p, err := normalizePhone(*ch.Phone)
+		if err != nil {
+			return nil, err
+		}
+		fields["phone"] = p
+	}
 	if ch.Name != nil {
 		fields["name"] = strings.TrimSpace(*ch.Name)
 	}
@@ -901,12 +928,21 @@ func (s *Service) Delete(ctx context.Context, actorID, id string) error {
 // SetPassword lets an administrator set a new password. The sessions of the user end, so the old password (and
 // anyone holding a token for it) stops working at once.
 func (s *Service) SetPassword(ctx context.Context, id, plain string) error {
+	return s.setPassword(ctx, "", id, plain)
+}
+
+func (s *Service) setPassword(ctx context.Context, actorID, id, plain string) error {
 	hash, err := s.hashNew(plain)
 	if err != nil {
 		return err
 	}
 	if err := s.store.Update(ctx, id, map[string]any{"password_hash": hash}); err != nil {
 		return err
+	}
+	if s.changes != nil {
+		if err := s.changes.RecordFor(ctx, id, actorID, "admin", ""); err != nil {
+			return err
+		}
 	}
 	return s.sessions.RevokeAllForUser(ctx, id, s.now())
 }
@@ -937,4 +973,19 @@ func (s *Service) ScopeOf(ctx context.Context, actorID string) (scope.Viewer, er
 		UnitCode: v.UnitCode,
 		ByUnit:   v.ByUnit,
 	}, nil
+}
+
+// ErrInvalidPhone is returned for a WhatsApp number that cannot be turned into E.164 form.
+var ErrInvalidPhone = errors.New("user: invalid WhatsApp number")
+
+// normalizePhone turns a typed number into +62... form; empty stays empty.
+func normalizePhone(v string) (string, error) {
+	if strings.TrimSpace(v) == "" {
+		return "", nil
+	}
+	n, ok := whatsapp.NormalizeNumber(v)
+	if !ok {
+		return "", ErrInvalidPhone
+	}
+	return n, nil
 }

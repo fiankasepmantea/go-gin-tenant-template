@@ -48,18 +48,25 @@ type ResetStore interface {
 
 // AccountDeps are the collaborators of Account.
 type AccountDeps struct {
-	Tx       TxRunner
-	Tenants  TenantFinder
-	Users    AccountUsers
-	Tokens   TokenStore
-	Resets   ResetStore
-	Hasher   *password.Hasher
-	Notifier Notifier
-	Limiter  Limiter // nil = no rate limiting
-	Limits   Limits
-	ResetTTL time.Duration // default 30 minutes
-	Log      *slog.Logger
-	Now      func() time.Time
+	Tx      TxRunner
+	Tenants TenantFinder
+	Users   AccountUsers
+	Tokens  TokenStore
+	Resets  ResetStore
+	Changes ChangeStore // nil = no history of password changes
+	// One-time codes (OTP). All three nil/false = the feature is off.
+	OTPs               OTPStore
+	OTPSender          OTPDeliverer
+	OTPTTL             time.Duration  // default 10 minutes
+	RequireOTPOnChange bool           // a password change by a signed-in user needs a code
+	Contacts           ContactUpdater // nil: changing the e-mail address or number is off
+	Hasher             *password.Hasher
+	Notifier           Notifier
+	Limiter            Limiter // nil = no rate limiting
+	Limits             Limits
+	ResetTTL           time.Duration // default 30 minutes
+	Log                *slog.Logger
+	Now                func() time.Time
 }
 
 // Account is the part of authentication that works on an existing user: changing the password and
@@ -76,6 +83,9 @@ func NewAccount(d AccountDeps) (*Account, error) {
 	}
 	if d.ResetTTL <= 0 {
 		d.ResetTTL = 30 * time.Minute
+	}
+	if d.OTPTTL <= 0 {
+		d.OTPTTL = 10 * time.Minute
 	}
 	if d.Limits.Attempts <= 0 {
 		d.Limits.Attempts = 5
@@ -268,7 +278,7 @@ func (a *Account) ResetPassword(ctx context.Context, token, newPassword, ip stri
 		} else if !used {
 			return ErrInvalidResetToken
 		}
-		return a.apply(ctx, u, hash, now)
+		return a.apply(ctx, u, hash, now, ChangeReset, ip)
 	})
 	if errors.Is(err, ErrInvalidResetToken) && a.d.Limiter != nil {
 		a.d.Limiter.Hit(ctx, checks)
@@ -277,14 +287,30 @@ func (a *Account) ResetPassword(ctx context.Context, token, newPassword, ip stri
 }
 
 // apply stores the new hash, ends every session and cancels the other open reset requests.
-func (a *Account) apply(ctx context.Context, u *user.User, hash string, now time.Time) error {
+func (a *Account) apply(ctx context.Context, u *user.User, hash string, now time.Time, kind, ip string) error {
 	if err := a.d.Users.SetPasswordHash(ctx, u, hash); err != nil {
 		return fmt.Errorf("session: set password: %w", err)
 	}
 	if err := a.d.Tokens.RevokeAllForUser(ctx, u.ID, now); err != nil {
 		return err
 	}
-	return a.d.Resets.InvalidateForUser(ctx, u.ID, now)
+	if err := a.d.Resets.InvalidateForUser(ctx, u.ID, now); err != nil {
+		return err
+	}
+	return a.record(ctx, u.ID, kind, ip)
+}
+
+// record adds the change to the history (when there is one). A signed-in change is made by the user themselves;
+// the reset by e-mail has no signed-in actor.
+func (a *Account) record(ctx context.Context, userID, kind, ip string) error {
+	if a.d.Changes == nil {
+		return nil
+	}
+	c := &PasswordChange{UserID: userID, Kind: kind, IPAddress: truncate(ip, 64)}
+	if kind == ChangeSelf {
+		c.ChangedBy = &userID
+	}
+	return a.d.Changes.Record(ctx, c)
 }
 
 // ---- change (logged in) ----
@@ -296,6 +322,7 @@ type ChangeInput struct {
 	Level    string
 	Current  string
 	New      string
+	OTP      string // the code of RequestChangeOTP; needed when RequireOTPOnChange is set
 	IP       string
 }
 
@@ -314,6 +341,7 @@ func (a *Account) ChangePassword(ctx context.Context, in ChangeInput) error {
 		ctx = tenantctx.WithID(ctx, in.TenantID)
 	}
 
+	badOTP := false
 	err := a.d.Tx(ctx, in.Level, func(ctx context.Context) error {
 		u, err := a.findByID(ctx, in.Level, in.UserID)
 		if errors.Is(err, core.ErrNotFound) {
@@ -336,14 +364,27 @@ func (a *Account) ChangePassword(ctx context.Context, in ChangeInput) error {
 		if same, _, _ := a.d.Hasher.Verify(in.New, u.PasswordHash); same {
 			return fmt.Errorf("%w: the new password must differ from the current one", ErrWeakPassword)
 		}
+		if a.d.RequireOTPOnChange && a.otpOn() {
+			valid, err := a.checkOTP(ctx, u.ID, PurposeChange, in.OTP, "")
+			if err != nil {
+				return err
+			}
+			if !valid {
+				badOTP = true
+				return nil
+			}
+		}
 		hash, err := a.d.Hasher.Hash(in.New)
 		if err != nil {
 			return fmt.Errorf("session: hash password: %w", err)
 		}
-		return a.apply(ctx, u, hash, a.d.Now())
+		return a.apply(ctx, u, hash, a.d.Now(), ChangeSelf, in.IP)
 	})
+	if err == nil && badOTP {
+		err = ErrInvalidOTP
+	}
 	switch {
-	case errors.Is(err, ErrWrongPassword) && a.d.Limiter != nil:
+	case (errors.Is(err, ErrWrongPassword) || errors.Is(err, ErrInvalidOTP)) && a.d.Limiter != nil:
 		a.d.Limiter.Hit(ctx, checks)
 	case err == nil && a.d.Limiter != nil:
 		a.d.Limiter.Reset(ctx, checks)

@@ -130,6 +130,9 @@ Tanggal berakhir ditambah hari toleransi adalah hari terakhir tenant bisa dipaka
 
 - login menjawab `403 tenant_suspended` ("langganan berakhir, hubungi administrator") bila username dan password benar
   (kredensial salah tetap `401` seperti biasa, sehingga status tenant tidak terbuka bagi orang asing);
+- **setiap request lain** dari pengguna yang sudah login juga dijawab `403 tenant_suspended`, walau access token belum
+  kedaluwarsa (dicek tiap request, cache paling lama 5 detik); klien web dan mobile menjawabnya dengan kembali ke layar
+  login. Token platform tidak terpengaruh;
 - `tenantctl tenant enforce` (cron, harian) atau server sendiri (tiap `CONTRACT_ENFORCE_INTERVAL`, default `1h`, `0`
   mematikannya) men-suspend tenant dan mencabut semua refresh token; alasan `contract ended` dan waktunya disimpan.
 
@@ -138,8 +141,12 @@ tenantctl tenant contract --code acme --starts 2026-01-01 --ends 2026-12-31 --gr
 tenantctl tenant due --within 30      # siapa yang perlu dihubungi: berakhir dalam 30 hari atau sudah lewat
 tenantctl tenant enforce              # suspend semua yang habis (aman diulang)
 tenantctl tenant contract --code acme --ends 2027-12-31   # sudah bayar lagi: tanggal berakhir baru ...
-tenantctl tenant resume --code acme                       # ... lalu resume (tenant tidak aktif sendiri)
 ```
+
+Mengatur kontrak juga menyesuaikan status dalam panggilan yang sama (CLI, API, konsol): tenant yang di-suspend karena
+kontrak berakhir (alasan `contract ended`) langsung aktif lagi bila tanggal berakhir baru ditambah toleransi masih di
+depan, dan tenant aktif yang kontrak barunya sudah lewat langsung di-suspend. Tenant yang di-suspend manual tetap
+suspended: pakai `tenantctl tenant resume --code acme`.
 
 Tenant tanpa tanggal berakhir tidak pernah kedaluwarsa. Tenant yang di-suspend manual (`tenant suspend`) tetap
 suspended apa pun isi kontraknya.
