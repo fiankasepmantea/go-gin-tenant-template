@@ -56,12 +56,10 @@ func TestOperator_ContractLifecycle(t *testing.T) {
 		t.Fatalf("a tenant without a contract end never expires: %v", err)
 	}
 
-	done, err := ops.Enforce(ctx)
-	if err != nil || len(done) != 1 || done[0] != "tokoa" {
+	// Setting an ended contract suspends the tenant in the same call (no waiting for enforce), so enforce has
+	// nothing left to do.
+	if done, err := ops.Enforce(ctx); err != nil || len(done) != 0 {
 		t.Fatalf("Enforce = %v, %v", done, err)
-	}
-	if again, err := ops.Enforce(ctx); err != nil || len(again) != 0 {
-		t.Errorf("Enforce twice = %v, %v", again, err)
 	}
 	if n := a.count(t, "SELECT count(*) FROM tenants WHERE code = 'tokoa' AND status = 'suspended' AND suspended_reason = ? AND suspended_at IS NOT NULL", operator.ReasonContract); n != 1 {
 		t.Errorf("suspended rows = %d", n)
@@ -73,15 +71,29 @@ func TestOperator_ContractLifecycle(t *testing.T) {
 		t.Fatalf("List = %+v, %v", vs, err)
 	}
 
-	// Payment received: a new end date and resume.
-	if _, err := ops.SetContract(ctx, "tokoa", operator.ContractInput{EndsOn: str("2099-12-31")}); err != nil {
-		t.Fatal(err)
-	}
-	if err := ops.Resume(ctx, "tokoa"); err != nil {
-		t.Fatal(err)
+	// Payment received: a new end date resumes the tenant by itself, because the contract was the reason.
+	v, err := ops.SetContract(ctx, "tokoa", operator.ContractInput{EndsOn: str("2099-12-31")})
+	if err != nil || v.Status != "active" {
+		t.Fatalf("SetContract after payment = %+v, %v", v, err)
 	}
 	if n := a.count(t, "SELECT count(*) FROM tenants WHERE code = 'tokoa' AND status = 'active' AND suspended_at IS NULL AND suspended_reason IS NULL"); n != 1 {
 		t.Errorf("resumed rows = %d", n)
+	}
+	if _, err := a.svc.Login(ctx, in); err != nil {
+		t.Errorf("login after the renewed contract: %v", err)
+	}
+	// A tenant suspended by hand stays suspended when the contract is renewed: only Resume lifts it.
+	if err := ops.Suspend(ctx, "tokoa", "by hand"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ops.SetContract(ctx, "tokoa", operator.ContractInput{EndsOn: str("2099-12-31")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.svc.Login(ctx, in); !errors.Is(err, session.ErrTenantSuspended) {
+		t.Fatalf("a manual suspension must survive a renewed contract: %v", err)
+	}
+	if err := ops.Resume(ctx, "tokoa"); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := a.svc.Login(ctx, in); err != nil {
 		t.Errorf("login after resume: %v", err)

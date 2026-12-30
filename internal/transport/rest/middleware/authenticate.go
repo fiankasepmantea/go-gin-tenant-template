@@ -40,7 +40,6 @@ func Authenticate(p TokenParser) gin.HandlerFunc {
 		if claims.Level == auth.LevelTenant {
 			c.Request = c.Request.WithContext(tenant.WithID(c.Request.Context(), claims.TenantID))
 		}
-		c.Next()
 	}
 }
 

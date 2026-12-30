@@ -78,7 +78,7 @@ func NewWebhook(cfg Config) (*Webhook, error) {
 		return nil, errors.New("whatsapp: the webhook URL is not valid")
 	}
 	local := u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1" || u.Hostname() == "::1"
-	if u.Scheme != "https" && !(u.Scheme == "http" && local) {
+	if u.Scheme != "https" && (u.Scheme != "http" || !local) {
 		return nil, errors.New("whatsapp: the webhook URL must be https")
 	}
 	if cfg.AuthHeader == "" {
