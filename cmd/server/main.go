@@ -16,6 +16,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/app"
+	"github.com/fiankasepmantea/go-gin-tenant-template/internal/cli"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/config"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/operator"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/modules/session"
@@ -117,7 +118,7 @@ func run() error {
 		tenantctx.HeaderResolver{Name: cfg.Tenant.Header},
 	)
 	gate := tenant.NewGate(tenant.NewRepository(db), nil)
-	ops := operator.NewService(db, router.InTenantTx, nil, log)
+	ops := operator.NewService(db, router.InTenantTx, nil, log).WithOnboarder(cli.NewProvisionerWithRouter(router, hasher, ""))
 	modules := app.Modules(app.Deps{Log: log, DB: db, Router: router, Tokens: tokens, Sessions: sessions, Account: account, Resolver: resolver, Hasher: hasher, TenantGate: gate,
 		Storage: blobs, MaxUpload: cfg.Storage.MaxUploadBytes(), MaxAPK: cfg.Storage.MaxAPKBytes(),
 		Operator: ops, OperatorKeyHash: cfg.Operator.KeySHA256, OperatorLimiter: limiter})

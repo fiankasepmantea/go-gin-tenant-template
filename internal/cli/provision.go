@@ -723,3 +723,30 @@ func (p *Provisioner) SetUserPosition(ctx context.Context, tenantCode, username,
 		return p.users.Update(ctx, u.ID, map[string]any{"position_id": pos.ID, "group_rank": pos.Level})
 	})
 }
+
+// Onboard creates a tenant ready for its first day: the tenant, the group "admin" with access to everything (all
+// users of the tenant visible), and the first administrator in that group. The administrator is validated before
+// anything is created. If a later step fails the tenant stays and the error says which step; finish it with the
+// tenantctl commands (group, grant, user, user set-group).
+func (p *Provisioner) Onboard(ctx context.Context, code, name string, a operator.AdminInput) error {
+	if _, err := p.newUser(a.Username, a.Email, a.Name, a.Password); err != nil {
+		return fmt.Errorf("%w: %s", operator.ErrInvalid, err.Error())
+	}
+	t, err := p.CreateTenant(ctx, code, name)
+	if err != nil {
+		return err
+	}
+	if _, err := p.CreateGroupWith(ctx, t.Code, "admin", "Full access", group.VisibilityTenant); err != nil {
+		return fmt.Errorf("tenant %q created, but its admin group failed: %w", t.Code, err)
+	}
+	if _, err := p.GrantEndpoints(ctx, t.Code, "admin", true, nil); err != nil {
+		return fmt.Errorf("tenant %q created, but granting the admin group failed: %w", t.Code, err)
+	}
+	if _, err := p.CreateTenantUser(ctx, t.Code, a.Username, a.Email, a.Name, a.Password); err != nil {
+		return fmt.Errorf("tenant %q created, but its administrator failed: %w", t.Code, err)
+	}
+	if err := p.SetUserGroup(ctx, t.Code, a.Username, "admin"); err != nil {
+		return fmt.Errorf("tenant %q created, but putting the administrator in the admin group failed: %w", t.Code, err)
+	}
+	return nil
+}

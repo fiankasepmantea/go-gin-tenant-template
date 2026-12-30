@@ -33,10 +33,11 @@ type Tx func(ctx context.Context, level string, fn func(ctx context.Context) err
 
 // Service manages the tenants of the installation.
 type Service struct {
-	db  *gorm.DB
-	tx  Tx
-	now func() time.Time
-	log *slog.Logger
+	db      *gorm.DB
+	tx      Tx
+	now     func() time.Time
+	log     *slog.Logger
+	onboard Onboarder // nil: tenants are created with tenantctl only
 }
 
 // NewService creates the service. tx must open the transaction on the database of the tenant (the router when
@@ -50,6 +51,29 @@ func NewService(db *gorm.DB, tx Tx, now func() time.Time, log *slog.Logger) *Ser
 	}
 	return &Service{db: db, tx: tx, now: now, log: log}
 }
+
+// AdminInput is the first administrator of a new tenant.
+type AdminInput struct {
+	Username string `json:"username" binding:"required,min=3,max=64"`
+	Email    string `json:"email" binding:"required,email,max=254"`
+	Name     string `json:"name" binding:"required,max=100"`
+	Password string `json:"password" binding:"required,max=1024"`
+}
+
+// Onboarder creates a tenant with everything it needs to be used on the first day: the tenant, a group "admin" with
+// access to everything, and the first administrator in it. cli.Provisioner implements it.
+type Onboarder interface {
+	Onboard(ctx context.Context, code, name string, admin AdminInput) error
+}
+
+// WithOnboarder turns on creating tenants.
+func (s *Service) WithOnboarder(o Onboarder) *Service {
+	s.onboard = o
+	return s
+}
+
+// ErrOnboardingOff is returned when creating tenants is not set up.
+var ErrOnboardingOff = errors.New("operator: creating tenants is not enabled")
 
 // View is a tenant with its contract, as the operator sees it.
 type View struct {
@@ -342,4 +366,52 @@ func (s *Service) Enforce(ctx context.Context) ([]string, error) {
 		done = append(done, ts[i].Code)
 	}
 	return done, errors.Join(errs...)
+}
+
+// Create makes a new active tenant with its first administrator and returns it.
+func (s *Service) Create(ctx context.Context, code, name string, admin AdminInput) (*View, error) {
+	if s.onboard == nil {
+		return nil, ErrOnboardingOff
+	}
+	c, ok := tenantctx.NormalizeCode(code)
+	if !ok || len(c) < 2 {
+		return nil, invalid("tenant code must be 2-63 characters: lowercase letters, digits and hyphens, not starting or ending with a hyphen")
+	}
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 200 {
+		return nil, invalid("name must be 1-200 characters")
+	}
+	if err := s.onboard.Onboard(ctx, c, name, admin); err != nil {
+		return nil, err
+	}
+	t, err := s.find(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	v := s.view(t)
+	return &v, nil
+}
+
+// Rename changes the name of a tenant (the control row and its copy in the database of the tenant).
+func (s *Service) Rename(ctx context.Context, code, name string) (*View, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 200 {
+		return nil, invalid("name must be 1-200 characters")
+	}
+	t, err := s.find(ctx, code)
+	if err != nil {
+		return nil, err
+	}
+	if err := database.From(ctx, s.db).Model(&tenant.Tenant{}).Where("tenant_id = ?", t.ID).Update("name", name).Error; err != nil {
+		return nil, fmt.Errorf("operator: rename: %w", err)
+	}
+	err = s.tx(tenantctx.WithID(ctx, t.ID), auth.LevelTenant, func(ctx context.Context) error {
+		return database.From(ctx, s.db).Model(&tenant.Tenant{}).Where("tenant_id = ?", t.ID).Update("name", name).Error
+	})
+	if err != nil {
+		return nil, fmt.Errorf("operator: rename: %w", err)
+	}
+	t.Name = name
+	v := s.view(t)
+	return &v, nil
 }

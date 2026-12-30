@@ -156,7 +156,11 @@ exist only when that variable is set. Ten wrong keys per address in 15 minutes l
 |---|---|
 | `GET /operator/tenants` | every tenant with contract, `days_left`, `in_grace`, `overdue`; overdue first |
 | `GET /operator/tenants/due?within=30` | active tenants whose contract ends within N days or ended |
+| `POST /operator/tenants` | create a tenant: body `code`, `name`, `admin` (`username`, `email`, `name`, `password`). It gets a group `admin` with access to everything and the first administrator in it; `201` with the tenant, `409` when the code or the administrator exists. If a later step fails the tenant stays and the error names the step (finish with `tenantctl`) |
+| `PATCH /operator/tenants/:code` | body `name`: rename. The logo is set by the tenant's own administrator (Account page) |
 | `PUT /operator/tenants/:code/contract` | body `amount`, `starts_on`, `ends_on`, `grace_days`, `note`; omitted fields are kept, an empty date clears it |
 | `POST /operator/tenants/:code/suspend` | optional body `reason`; revokes all refresh tokens |
 | `POST /operator/tenants/:code/resume` | |
+
+Setting a contract also syncs the status: a tenant suspended because the contract ended resumes when the new end date plus grace is still ahead; an active tenant whose new contract already ran out is suspended.
 | `POST /operator/enforce` | suspend every tenant whose contract and grace days ran out; returns `suspended: [codes]` |
