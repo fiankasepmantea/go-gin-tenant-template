@@ -182,6 +182,10 @@ type OTP struct {
 	WhatsAppToken   string        // sent in the auth header; never logged
 	WhatsAppHeader  string        // default Authorization
 	WhatsAppScheme  string        // default Bearer; "-" sends the token alone
+	WhatsAppTo      string        // name of the number field (default "to")
+	WhatsAppText    string        // name of the text field (default "message")
+	WhatsAppForm    bool          // form-encoded body instead of JSON
+	WhatsAppDigits  bool          // number as digits (62812...) without the plus sign
 }
 
 // ValidateGRPC checks the settings only cmd/grpc needs. In production the server must use TLS, unless
@@ -321,6 +325,10 @@ func fromEnv() (*Config, error) {
 			WhatsAppToken:   l.str("WHATSAPP_WEBHOOK_TOKEN", ""),
 			WhatsAppHeader:  l.str("WHATSAPP_WEBHOOK_AUTH_HEADER", ""),
 			WhatsAppScheme:  l.str("WHATSAPP_WEBHOOK_AUTH_SCHEME", ""),
+			WhatsAppTo:      l.str("WHATSAPP_WEBHOOK_TO_FIELD", ""),
+			WhatsAppText:    l.str("WHATSAPP_WEBHOOK_MESSAGE_FIELD", ""),
+			WhatsAppForm:    l.bool("WHATSAPP_WEBHOOK_FORM", false),
+			WhatsAppDigits:  l.bool("WHATSAPP_WEBHOOK_DIGITS", false),
 		},
 		TenantDB: TenantDB{
 			URLs:         l.tenantDBURLs(),

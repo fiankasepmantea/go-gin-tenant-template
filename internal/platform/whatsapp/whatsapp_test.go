@@ -72,3 +72,25 @@ func TestWebhook_Errors(t *testing.T) {
 		t.Error("a bad URL must be refused")
 	}
 }
+
+func TestWebhook_FormShapeForOtherProviders(t *testing.T) {
+	var gotType, gotAuth string
+	var target, message string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotType, gotAuth = r.Header.Get("Content-Type"), r.Header.Get("Authorization")
+		_ = r.ParseForm()
+		target, message = r.PostForm.Get("target"), r.PostForm.Get("message")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	w, err := NewWebhook(Config{URL: srv.URL, Token: "tkn", AuthScheme: "-", ToField: "target", Form: true, Digits: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Send(context.Background(), "+6281234567890", "code 123456"); err != nil {
+		t.Fatal(err)
+	}
+	if gotType != "application/x-www-form-urlencoded" || gotAuth != "tkn" || target != "6281234567890" || message != "code 123456" {
+		t.Fatalf("type=%q auth=%q target=%q message=%q", gotType, gotAuth, target, message)
+	}
+}
