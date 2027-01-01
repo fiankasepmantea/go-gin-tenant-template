@@ -15,6 +15,7 @@ Login, refresh-token rotation and logout live in `internal/modules/session`. Pas
 | `POST /password/forgot` | `{"tenant_code"?, "identifier"}` (username or e-mail) | `202`, always the same answer |
 | `POST /platform/password/forgot` | `{"identifier"}` | `202`, always the same answer |
 | `POST /password/reset` | `{"token", "new_password"}` | `204`; the token is from the e-mail |
+| `POST /password/reset/check` | `{"token"}` | `204` while the link can be used, `400` when it is used, expired or unknown; it does not use the link up (the reset page calls it when it opens) |
 | `POST /password/change` | `{"current_password", "new_password"}` + bearer token | `204`; all sessions end |
 
 History: one table, `password_history`, holds every completed change of the sign-in data, with its `kind`:
@@ -148,4 +149,4 @@ next to the e-mail address. A one-time code of 6 digits goes to one of them. It 
 
 `channel` is `email` or `whatsapp`. The forgot request answers the same whether or not the account exists, or has that
 channel. Delivery: e-mail through SMTP, WhatsApp through the webhook in `WHATSAPP_WEBHOOK_URL` (see the operator guide).
-Every completed reset is written to `password_history` with kind `reset` and `changed_by` set, like the link flow.
+A reset (link or code) with the current password is refused (`422`, `new_password`) and does not use the link or code up. Every completed reset is written to `password_history` with kind `reset` and `changed_by` set, like the link flow.

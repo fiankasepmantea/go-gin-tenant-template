@@ -71,6 +71,7 @@ func (h *Handler) Document(d *openapi.Doc) {
 		d.Add(openapi.Op{Method: "POST", Path: p + "/password/forgot", Summary: "Ask for a reset link (always 202, whether or not the account exists)", Tag: "auth", Body: forgotRequest{}, Kind: openapi.Message, Status: 202, Public: true})
 		d.Add(openapi.Op{Method: "POST", Path: p + "/platform/password/forgot", Summary: "Ask for a reset link (platform admin)", Tag: "auth", Body: forgotRequest{}, Kind: openapi.Message, Status: 202, Public: true})
 		d.Add(openapi.Op{Method: "POST", Path: p + "/password/reset", Summary: "Set a new password with the token from the e-mail", Tag: "auth", Body: resetRequest{}, Kind: openapi.Message, Public: true})
+		d.Add(openapi.Op{Method: "POST", Path: p + "/password/reset/check", Summary: "Tell whether a reset link can still be used (204) or not (400), without using it", Tag: "auth", Body: tokenRequest{}, Kind: openapi.Message, Status: 204, Public: true})
 		d.Add(openapi.Op{Method: "POST", Path: p + "/password/change", Summary: "Change the password (all sessions end)", Tag: "auth", Body: changeRequest{}, Kind: openapi.Message})
 		if _, ok := h.account.(otpService); ok {
 			d.Add(openapi.Op{Method: "POST", Path: p + "/password/otp/request", Summary: "Send a one-time code by e-mail or WhatsApp to reset a forgotten password (always 202)", Tag: "auth", Body: otpRequestBody{}, Kind: openapi.Message, Status: 202, Public: true})
