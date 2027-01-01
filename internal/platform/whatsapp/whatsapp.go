@@ -143,11 +143,37 @@ func (w *Webhook) Send(ctx context.Context, to, text string) error {
 		return fmt.Errorf("whatsapp: send: %w", err)
 	}
 	defer func() { _ = res.Body.Close() }()
-	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 1<<16))
+	answer, _ := io.ReadAll(io.LimitReader(res.Body, 1<<16))
 	if res.StatusCode < 200 || res.StatusCode > 299 {
 		return fmt.Errorf("whatsapp: the provider answered %d", res.StatusCode)
 	}
-	return nil
+	return refusal(answer)
+}
+
+// refusal reports a refusal that a provider sends with a 2xx status: a JSON body with "status": false (Fonnte
+// does this for a wrong token, a device that is not connected or a bad number) and the "reason" of it. Any
+// other body is taken as success.
+func refusal(body []byte) error {
+	var r struct {
+		Status *bool  `json:"status"`
+		Reason string `json:"reason"`
+	}
+	if json.Unmarshal(body, &r) != nil || r.Status == nil || *r.Status {
+		return nil
+	}
+	reason := strings.Map(func(c rune) rune {
+		if c < ' ' {
+			return -1
+		}
+		return c
+	}, r.Reason)
+	if len(reason) > 200 {
+		reason = reason[:200]
+	}
+	if reason == "" {
+		reason = "no reason given"
+	}
+	return fmt.Errorf("whatsapp: the provider refused the message: %s", reason)
 }
 
 // LogSender writes the message to the log instead of sending it (development: read the code there). Never enable

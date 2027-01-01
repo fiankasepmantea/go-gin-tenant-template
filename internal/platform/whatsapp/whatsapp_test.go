@@ -94,3 +94,29 @@ func TestWebhook_FormShapeForOtherProviders(t *testing.T) {
 		t.Fatalf("type=%q auth=%q target=%q message=%q", gotType, gotAuth, target, message)
 	}
 }
+
+func TestWebhook_ProviderRefusalWithStatus200(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		wantErr    bool
+	}{
+		{"refused", `{"status":false,"reason":"device disconnected"}`, true},
+		{"refused without reason", `{"status":false}`, true},
+		{"accepted", `{"status":true,"id":["1"]}`, false},
+		{"not json", `OK`, false},
+		{"no status field", `{"id":1}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(tc.body)) }))
+			defer srv.Close()
+			w, err := NewWebhook(Config{URL: srv.URL, Token: "t"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = w.Send(context.Background(), "+628123456789", "code")
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err = %v, want error: %v", err, tc.wantErr)
+			}
+		})
+	}
+}
