@@ -22,6 +22,10 @@ printf '%s\n' "$PW" | go run ./cmd/cli demo seed --tenant demo --password-stdin
 unset PW
 ```
 
+To try one-time codes with a real inbox and phone, add `--email you@gmail.com --phone 0812xxxxxxxx` to the command: every
+demo user gets `you+<username>@gmail.com` (plus addressing: one inbox, a different address per user, as the login needs)
+and that number, the users that exist already too. Without a WhatsApp webhook the code is printed in the server log.
+
 The command syncs the endpoints first. It is safe to run again: what exists is kept, and the user visibility goes
 back to the plan below (grants are only added, never removed).
 

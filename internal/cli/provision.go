@@ -26,6 +26,7 @@ import (
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/migrate"
 	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/password"
 	tenantctx "github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/tenant"
+	"github.com/fiankasepmantea/go-gin-tenant-template/internal/platform/whatsapp"
 )
 
 // ErrAlreadyExists is returned when the tenant code, username or email is already taken.
@@ -425,6 +426,39 @@ func (p *Provisioner) SetUserRank(ctx context.Context, tenantCode, username stri
 			return err
 		}
 		return p.users.Update(ctx, u.ID, map[string]any{"group_rank": rank})
+	})
+}
+
+// SetUserContact sets the e-mail address and/or the WhatsApp number of a user of the tenant (empty keeps the value).
+// The number may be typed as 0812... or +62812...; it is stored in E.164 form.
+func (p *Provisioner) SetUserContact(ctx context.Context, tenantCode, username, email, phone string) error {
+	fields := map[string]any{}
+	if email != "" {
+		fields["email"] = strings.ToLower(strings.TrimSpace(email))
+	}
+	if phone != "" {
+		n, ok := whatsapp.NormalizeNumber(phone)
+		if !ok {
+			return fmt.Errorf("%q is not a valid WhatsApp number", phone)
+		}
+		fields["phone"] = n
+	}
+	if len(fields) == 0 {
+		return nil
+	}
+	ctx, err := p.tenantByCode(ctx, tenantCode)
+	if err != nil {
+		return err
+	}
+	return p.tx(ctx, auth.LevelTenant, func(ctx context.Context) error {
+		u, err := p.users.FindByUsername(ctx, username)
+		if errors.Is(err, core.ErrNotFound) {
+			return fmt.Errorf("user %q does not exist in this tenant", username)
+		}
+		if err != nil {
+			return err
+		}
+		return p.users.Update(ctx, u.ID, fields)
 	})
 }
 
