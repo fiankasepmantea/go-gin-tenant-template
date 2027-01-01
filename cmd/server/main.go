@@ -255,6 +255,7 @@ func newAccount(cfg *config.Config, log *slog.Logger, db *gorm.DB, router *datab
 	if cfg.OTP.WhatsAppURL != "" {
 		w, err := whatsapp.NewWebhook(whatsapp.Config{
 			URL: cfg.OTP.WhatsAppURL, Token: cfg.OTP.WhatsAppToken, AuthHeader: cfg.OTP.WhatsAppHeader, AuthScheme: cfg.OTP.WhatsAppScheme,
+			ToField: cfg.OTP.WhatsAppTo, MessageField: cfg.OTP.WhatsAppText, Form: cfg.OTP.WhatsAppForm, Digits: cfg.OTP.WhatsAppDigits,
 		})
 		if err != nil {
 			return nil, err

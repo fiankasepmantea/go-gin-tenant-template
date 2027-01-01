@@ -179,6 +179,9 @@ func TestOTP_ForgotPasswordByEmailAndWhatsApp(t *testing.T) {
 			if len(o.changes.rows) != 1 || o.changes.rows[0].Kind != ChangeReset {
 				t.Fatalf("history = %+v", o.changes.rows)
 			}
+			if by := o.changes.rows[0].ChangedBy; by == nil || *by != o.alice.ID {
+				t.Fatalf("the user who reset the password must be in changed_by: %+v", o.changes.rows[0])
+			}
 			if err := o.reset(n.Code); !errors.Is(err, ErrInvalidOTP) {
 				t.Fatalf("a code works once: %v", err)
 			}
@@ -300,6 +303,10 @@ func TestOTP_ChangeContact(t *testing.T) {
 	if o.contacts.phone == nil || *o.contacts.phone != "+6281299990000" || o.contacts.email != nil {
 		t.Fatalf("contacts = %+v %+v", o.contacts.email, o.contacts.phone)
 	}
+	if len(o.changes.rows) != 1 || o.changes.rows[0].Kind != ChangePhone || o.changes.rows[0].UserID != o.alice.ID ||
+		o.changes.rows[0].ChangedBy == nil || *o.changes.rows[0].ChangedBy != o.alice.ID {
+		t.Fatalf("history of the number change = %+v", o.changes.rows)
+	}
 
 	// e-mail: normalized, and a taken address is a conflict
 	if err := o.acct.RequestContactOTP(ctx, who, ChannelEmail, "New@A.test", ""); err != nil {
@@ -310,6 +317,21 @@ func TestOTP_ChangeContact(t *testing.T) {
 	o.contacts.conflict = true
 	if err := o.acct.ChangeContact(ctx, who, ContactInput{Channel: ChannelEmail, Contact: "new@a.test", Code: n.Code}); !errors.Is(err, core.ErrConflict) {
 		t.Fatalf("taken address: %v", err)
+	}
+	if len(o.changes.rows) != 1 {
+		t.Fatalf("a refused change must not be recorded: %+v", o.changes.rows)
+	}
+	o.contacts.conflict = false
+	if err := o.acct.RequestContactOTP(ctx, who, ChannelEmail, "new@a.test", ""); err != nil {
+		t.Fatal(err)
+	}
+	o.acct.Wait()
+	n = o.deliver.last(t)
+	if err := o.acct.ChangeContact(ctx, who, ContactInput{Channel: ChannelEmail, Contact: "new@a.test", Code: n.Code}); err != nil {
+		t.Fatal(err)
+	}
+	if len(o.changes.rows) != 2 || o.changes.rows[1].Kind != ChangeEmail {
+		t.Fatalf("history of the e-mail change = %+v", o.changes.rows)
 	}
 	for _, bad := range []struct{ ch, v string }{{ChannelEmail, "not an address"}, {ChannelWhatsApp, "12"}, {"sms", "x"}} {
 		if err := o.acct.RequestContactOTP(ctx, who, bad.ch, bad.v, ""); err == nil {

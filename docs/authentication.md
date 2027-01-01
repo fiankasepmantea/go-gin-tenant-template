@@ -17,9 +17,11 @@ Login, refresh-token rotation and logout live in `internal/modules/session`. Pas
 | `POST /password/reset` | `{"token", "new_password"}` | `204`; the token is from the e-mail |
 | `POST /password/change` | `{"current_password", "new_password"}` + bearer token | `204`; all sessions end |
 
-Password history: `password_resets` holds only the forgot-password *requests*. A completed change is also written to
-`password_changes` with its `kind`: `change` (user, signed in), `reset` (completed with the e-mailed link) or `admin`
-(set by an administrator, `changed_by` is the administrator), with the time and IP. A refused change writes nothing.
+History: one table, `password_history`, holds every completed change of the sign-in data, with its `kind`:
+`change` (password, user signed in), `reset` (forgot password, finished with the e-mailed link or a one-time code),
+`admin` (password set by an administrator), `email` or `phone` (the user changed the e-mail address or WhatsApp number).
+`changed_by` is the user who did it (the administrator for `admin`), with the time and IP. A refused change writes
+nothing. `password_resets` is not a history: it only holds the one-time links that wait to be used.
 
 A tenant that is suspended or whose contract ended is refused on every authenticated request with `403 tenant_suspended`
 (not only at login), so existing access tokens stop working at once.
@@ -146,4 +148,4 @@ next to the e-mail address. A one-time code of 6 digits goes to one of them. It 
 
 `channel` is `email` or `whatsapp`. The forgot request answers the same whether or not the account exists, or has that
 channel. Delivery: e-mail through SMTP, WhatsApp through the webhook in `WHATSAPP_WEBHOOK_URL` (see the operator guide).
-Every completed reset is written to `password_changes` with kind `reset`, like the link flow.
+Every completed reset is written to `password_history` with kind `reset` and `changed_by` set, like the link flow.

@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"mime"
+	"mime/multipart"
 	"net"
 	"net/mail"
 	"strings"
@@ -225,5 +226,39 @@ func TestSMTP_ConnectionRefusedAndTimeout(t *testing.T) {
 	}
 	if time.Since(start) > 3*time.Second {
 		t.Fatalf("the timeout was not honored: %v", time.Since(start))
+	}
+}
+
+func TestSMTP_HTMLMakesAMultipartMessage(t *testing.T) {
+	s := newFakeServer(t)
+	m := newTestSMTP(t, s, "")
+	err := m.Send(context.Background(), Message{
+		To: []string{"alice@example.com"}, Subject: "Code", Text: "code 914633", HTML: "<strong>914633</strong>",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err := mail.ReadMessage(strings.NewReader(<-s.got))
+	if err != nil {
+		t.Fatal(err)
+	}
+	typ, params, err := mime.ParseMediaType(msg.Header.Get("Content-Type"))
+	if err != nil || typ != "multipart/alternative" {
+		t.Fatalf("content type = %q, %v", typ, err)
+	}
+	mr := multipart.NewReader(msg.Body, params["boundary"])
+	var types []string
+	for {
+		p, err := mr.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		types = append(types, strings.Split(p.Header.Get("Content-Type"), ";")[0])
+	}
+	if len(types) != 2 || types[0] != "text/plain" || types[1] != "text/html" {
+		t.Errorf("parts = %v", types)
 	}
 }

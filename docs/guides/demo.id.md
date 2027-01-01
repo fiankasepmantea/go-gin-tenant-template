@@ -22,6 +22,11 @@ printf '%s\n' "$PW" | go run ./cmd/cli demo seed --tenant demo --password-stdin
 unset PW
 ```
 
+Untuk mencoba kode sekali pakai dengan inbox dan nomor asli, tambahkan `--email anda@gmail.com --phone 0812xxxxxxxx` pada perintah itu:
+setiap pengguna demo mendapat `anda+<username>@gmail.com` (plus addressing: satu inbox, alamat berbeda per pengguna, seperti yang
+dibutuhkan login) dan nomor itu, pengguna yang sudah ada juga. Tanpa webhook WhatsApp, kode dicetak di log server.
+Untuk mengembalikannya, jalankan `go run ./cmd/cli demo restore-contact --tenant demo`: setiap pengguna demo mendapat lagi `<username>@<tenant>.example.com` dan tanpa nomor WhatsApp.
+
 Perintah ini menyinkronkan endpoint lebih dulu. Aman dijalankan ulang: yang sudah ada dipertahankan, dan
 visibility pengguna dikembalikan sesuai rencana di bawah (izin hanya ditambah, tidak pernah dicabut).
 

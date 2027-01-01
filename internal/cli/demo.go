@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -223,10 +224,27 @@ func deputyEndpoints() []string {
 		"GET " + routeTransfers, "PUT " + routeAvatar}
 }
 
+// DemoContact gives every demo user a real e-mail inbox and WhatsApp number, to try the one-time codes. Both may be
+// empty. The e-mail address of user "alice" becomes local+alice@domain (plus addressing: Gmail and most providers
+// deliver it to the inbox of local@domain, while each user keeps a different address, as the login requires). The
+// WhatsApp number is the same for all users. Nothing of it is stored in the repository: it comes from the flags.
+type DemoContact struct {
+	Email string
+	Phone string
+}
+
+func (c DemoContact) emailFor(username string) string {
+	local, domain, ok := strings.Cut(strings.TrimSpace(c.Email), "@")
+	if !ok || local == "" || domain == "" {
+		return ""
+	}
+	return local + "+" + username + "@" + domain
+}
+
 // SeedDemo creates the demo data of demoPlan, all users with the same password. It can run again: what exists
 // is kept, and the visibility is set to the plan every time (grants are only added, never removed). The endpoints must exist already
 // (`tenantctl endpoint sync`, which the command runs first).
-func (p *Provisioner) SeedDemo(ctx context.Context, code, plainPassword string, out io.Writer) error {
+func (p *Provisioner) SeedDemo(ctx context.Context, code, plainPassword string, contact DemoContact, out io.Writer) error {
 	for _, t := range demoPlan(code) {
 		if _, err := p.CreateTenant(ctx, t.Code, t.Name); err != nil && !errors.Is(err, ErrAlreadyExists) {
 			return fmt.Errorf("tenant %s: %w", t.Code, err)
@@ -264,8 +282,14 @@ func (p *Provisioner) SeedDemo(ctx context.Context, code, plainPassword string, 
 			}
 		}
 		for _, u := range t.Users {
-			email := u.Username + "@" + t.Code + ".example.com"
+			email := demoEmail(u.Username, t.Code)
+			if e := contact.emailFor(u.Username); e != "" {
+				email = e
+			}
 			if _, err := p.CreateTenantUser(ctx, t.Code, u.Username, email, u.Name, plainPassword); err != nil && !errors.Is(err, ErrAlreadyExists) {
+				return fmt.Errorf("user %s/%s: %w", t.Code, u.Username, err)
+			}
+			if err := p.SetUserContact(ctx, t.Code, u.Username, contact.emailFor(u.Username), contact.Phone); err != nil {
 				return fmt.Errorf("user %s/%s: %w", t.Code, u.Username, err)
 			}
 			if err := p.SetUserGroup(ctx, t.Code, u.Username, u.Group); err != nil {
@@ -292,11 +316,31 @@ func (p *Provisioner) SeedDemo(ctx context.Context, code, plainPassword string, 
 	return nil
 }
 
+// demoEmail is the e-mail address a demo user gets when no inbox is given.
+func demoEmail(username, tenantCode string) string {
+	return username + "@" + tenantCode + ".example.com"
+}
+
+// RestoreDemoContact gives every demo user the default e-mail address (username@tenant.example.com) and no WhatsApp
+// number, which undoes `demo seed --email/--phone`.
+func (p *Provisioner) RestoreDemoContact(ctx context.Context, code string, out io.Writer) error {
+	for _, t := range demoPlan(code) {
+		for _, u := range t.Users {
+			if err := p.ResetUserContact(ctx, t.Code, u.Username, demoEmail(u.Username, t.Code)); err != nil {
+				return fmt.Errorf("user %s/%s: %w", t.Code, u.Username, err)
+			}
+			_, _ = fmt.Fprintf(out, "  tenant=%-12s username=%-16s email=%s\n", t.Code, u.Username, demoEmail(u.Username, t.Code))
+		}
+	}
+	return nil
+}
+
 func newDemoCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "demo", Short: "Demo data to show the template to a client"}
 
 	var code string
 	var stdin bool
+	var contact DemoContact
 	seed := &cobra.Command{
 		Use:   "seed",
 		Short: "Create demo tenants, groups and users (safe to run again)",
@@ -325,7 +369,7 @@ func newDemoCmd() *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			_, _ = fmt.Fprintln(out, "demo accounts (all with the password you gave):")
-			if err := p.SeedDemo(ctx, code, pw, out); err != nil {
+			if err := p.SeedDemo(ctx, code, pw, contact, out); err != nil {
 				return err
 			}
 			_, _ = fmt.Fprintln(out, "done: see docs/guides/demo.md for what to show")
@@ -333,8 +377,27 @@ func newDemoCmd() *cobra.Command {
 		},
 	}
 	seed.Flags().StringVar(&code, "tenant", "demo", "code of the main demo tenant (the second one is <code>-b)")
+	seed.Flags().StringVar(&contact.Email, "email", "", "give every demo user this inbox as local+username@domain (to try e-mail codes); also updates existing users")
+	seed.Flags().StringVar(&contact.Phone, "phone", "", "give every demo user this WhatsApp number (0812... or +62812...) (to try WhatsApp codes); also updates existing users")
 	seed.Flags().BoolVar(&stdin, "password-stdin", false, "read the password from stdin (required)")
 
-	cmd.AddCommand(seed)
+	restore := &cobra.Command{
+		Use:   "restore-contact",
+		Short: "Give the demo users their default e-mail address and no WhatsApp number again",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			p, closeFn, err := openProvisioner()
+			if err != nil {
+				return err
+			}
+			defer closeFn()
+			out := cmd.OutOrStdout()
+			_, _ = fmt.Fprintln(out, "demo accounts, contact restored:")
+			return p.RestoreDemoContact(context.Background(), code, out)
+		},
+	}
+	restore.Flags().StringVar(&code, "tenant", "demo", "code of the main demo tenant (the second one is <code>-b)")
+
+	cmd.AddCommand(seed, restore)
 	return cmd
 }

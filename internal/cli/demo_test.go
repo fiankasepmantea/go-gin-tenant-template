@@ -336,3 +336,23 @@ func TestDemoPlan_OnlyHeadsMoveAndChangeLevels(t *testing.T) {
 		}
 	}
 }
+
+func TestDemoContact_EmailFor(t *testing.T) {
+	for _, tc := range []struct{ email, user, want string }{
+		{"me@gmail.com", "kapolda", "me+kapolda@gmail.com"},
+		{" me@gmail.com ", "alice", "me+alice@gmail.com"},
+		{"", "alice", ""},
+		{"not an address", "alice", ""},
+		{"@gmail.com", "alice", ""},
+	} {
+		if got := (DemoContact{Email: tc.email}).emailFor(tc.user); got != tc.want {
+			t.Errorf("emailFor(%q, %q) = %q, want %q", tc.email, tc.user, got, tc.want)
+		}
+	}
+}
+
+func TestDemoEmail(t *testing.T) {
+	if got := demoEmail("kapolri", "demo"); got != "kapolri@demo.example.com" {
+		t.Errorf("demoEmail = %q", got)
+	}
+}

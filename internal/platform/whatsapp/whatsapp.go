@@ -62,10 +62,15 @@ type Config struct {
 	Token      string // sent in AuthHeader; empty = no authentication header
 	AuthHeader string // default "Authorization"
 	AuthScheme string // default "Bearer"; "-" sends the token alone (what some providers expect)
-	Timeout    time.Duration
+	// Shape of the request, for providers that want other names. Defaults: JSON {"to": "+62...", "message": "..."}.
+	ToField      string // name of the number field, default "to"
+	MessageField string // name of the text field, default "message"
+	Form         bool   // send application/x-www-form-urlencoded instead of JSON
+	Digits       bool   // send the number as digits (62812...) without the plus sign
+	Timeout      time.Duration
 }
 
-// Webhook posts {"to": "+62...", "message": "..."} as JSON and counts any 2xx answer as sent.
+// Webhook posts the number and the text (JSON by default, or a form) and counts any 2xx answer as sent.
 type Webhook struct {
 	cfg    Config
 	client *http.Client
@@ -87,6 +92,12 @@ func NewWebhook(cfg Config) (*Webhook, error) {
 	if cfg.AuthScheme == "" {
 		cfg.AuthScheme = "Bearer"
 	}
+	if cfg.ToField == "" {
+		cfg.ToField = "to"
+	}
+	if cfg.MessageField == "" {
+		cfg.MessageField = "message"
+	}
 	if cfg.Timeout <= 0 {
 		cfg.Timeout = 10 * time.Second
 	}
@@ -100,15 +111,26 @@ func (w *Webhook) Send(ctx context.Context, to, text string) error {
 	if !ValidNumber(to) {
 		return errors.New("whatsapp: invalid number")
 	}
-	body, err := json.Marshal(map[string]string{"to": to, "message": text})
-	if err != nil {
-		return fmt.Errorf("whatsapp: encode: %w", err)
+	if w.cfg.Digits {
+		to = strings.TrimPrefix(to, "+")
+	}
+	var body []byte
+	contentType := "application/json"
+	if w.cfg.Form {
+		body = []byte(url.Values{w.cfg.ToField: {to}, w.cfg.MessageField: {text}}.Encode())
+		contentType = "application/x-www-form-urlencoded"
+	} else {
+		var err error
+		body, err = json.Marshal(map[string]string{w.cfg.ToField: to, w.cfg.MessageField: text})
+		if err != nil {
+			return fmt.Errorf("whatsapp: encode: %w", err)
+		}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.cfg.URL, bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("whatsapp: request: %w", err)
 	}
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", contentType)
 	if w.cfg.Token != "" {
 		v := w.cfg.Token
 		if w.cfg.AuthScheme != "-" {

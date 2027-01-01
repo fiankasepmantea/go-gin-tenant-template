@@ -193,16 +193,38 @@ func (s *SMTP) build(m Message) ([]byte, error) {
 	h("Date", s.now().UTC().Format(time.RFC1123Z))
 	h("Message-ID", "<"+hex.EncodeToString(id)+"@"+domain+">")
 	h("MIME-Version", "1.0")
-	h("Content-Type", `text/plain; charset="utf-8"`)
-	h("Content-Transfer-Encoding", "quoted-printable")
-	b.WriteString("\r\n")
+	crlf := func(t string) []byte {
+		return []byte(strings.ReplaceAll(strings.ReplaceAll(t, "\r\n", "\n"), "\n", "\r\n"))
+	}
+	writeQP := func(t string) error {
+		qp := quotedprintable.NewWriter(&b)
+		if _, err := qp.Write(crlf(t)); err != nil {
+			return err
+		}
+		return qp.Close()
+	}
+	if m.HTML == "" {
+		h("Content-Type", `text/plain; charset="utf-8"`)
+		h("Content-Transfer-Encoding", "quoted-printable")
+		b.WriteString("\r\n")
+		if err := writeQP(m.Text); err != nil {
+			return nil, err
+		}
+		return b.Bytes(), nil
+	}
 
-	qp := quotedprintable.NewWriter(&b)
-	if _, err := qp.Write([]byte(strings.ReplaceAll(strings.ReplaceAll(m.Text, "\r\n", "\n"), "\n", "\r\n"))); err != nil {
-		return nil, err
+	boundary := "alt-" + hex.EncodeToString(id)
+	h("Content-Type", `multipart/alternative; boundary="`+boundary+`"`)
+	b.WriteString("\r\n")
+	for _, part := range []struct{ typ, body string }{{"text/plain", m.Text}, {"text/html", m.HTML}} {
+		b.WriteString("--" + boundary + "\r\n")
+		b.WriteString("Content-Type: " + part.typ + "; charset=\"utf-8\"\r\n")
+		b.WriteString("Content-Transfer-Encoding: quoted-printable\r\n\r\n")
+		if err := writeQP(part.body); err != nil {
+			return nil, err
+		}
+		b.WriteString("\r\n")
 	}
-	if err := qp.Close(); err != nil {
-		return nil, err
-	}
+	b.WriteString("--" + boundary + "--\r\n")
 	return b.Bytes(), nil
 }

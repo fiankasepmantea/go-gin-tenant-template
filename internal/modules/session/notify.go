@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -147,8 +149,24 @@ func (n *OTPNotifier) SendOTP(ctx context.Context, in OTPNotice) error {
 		return n.mail.Send(ctx, mailer.Message{
 			To:      []string{in.Destination},
 			Subject: "Your code — " + n.appName,
-			Text:    "Hello " + name + ",\n\n" + body + "\n\nIf you did not ask for this, ignore this message.\n",
+			Text: "Hello " + name + ",\n\n" + n.appName + ": your code to " + otpReason(in.Purpose) + " is:\n\n" +
+				in.Code + "\n\nIt works once and expires in " + strconv.Itoa(minutes) +
+				" minutes. Never share it with anyone.\n\nIf you did not ask for this, ignore this message.\n",
+			HTML: otpHTML(n.appName, name, otpReason(in.Purpose), in.Code, minutes),
 		})
 	}
 	return ErrBadChannel
+}
+
+// otpHTML renders the code large, bold and selectable with one tap or double click. Every value is escaped.
+func otpHTML(app, name, reason, code string, minutes int) string {
+	e := html.EscapeString
+	return `<!doctype html><html><body style="margin:0;padding:24px;background:#f4f5f7;font-family:Arial,Helvetica,sans-serif;color:#1f2430">` +
+		`<div style="max-width:480px;margin:0 auto;background:#ffffff;border-radius:8px;padding:24px">` +
+		`<p style="margin:0 0 12px">Hello ` + e(name) + `,</p>` +
+		`<p style="margin:0 0 16px">` + e(app) + `: your code to ` + e(reason) + ` is</p>` +
+		`<p style="margin:0 0 16px;text-align:center"><strong style="display:inline-block;padding:12px 20px;background:#eef1f8;border-radius:6px;font-family:Consolas,Menlo,monospace;font-size:32px;letter-spacing:6px;color:#111827;user-select:all">` + e(code) + `</strong></p>` +
+		`<p style="margin:0 0 8px">It works once and expires in ` + strconv.Itoa(minutes) + ` minutes. Never share it with anyone.</p>` +
+		`<p style="margin:0;color:#6b7280;font-size:13px">If you did not ask for this, ignore this message.</p>` +
+		`</div></body></html>`
 }
