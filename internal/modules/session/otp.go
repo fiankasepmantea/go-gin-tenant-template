@@ -410,6 +410,11 @@ func (a *Account) ResetWithOTP(ctx context.Context, in OTPReset) error {
 			bad = true
 			return nil
 		}
+		// after the code was checked (so nobody without a code learns anything). The error rolls the transaction
+		// back: the code is not used up and the user can enter another password.
+		if err := a.mustDiffer(u, in.NewPassword); err != nil {
+			return err
+		}
 		hash, err := a.d.Hasher.Hash(in.NewPassword)
 		if err != nil {
 			return fmt.Errorf("session: hash password: %w", err)

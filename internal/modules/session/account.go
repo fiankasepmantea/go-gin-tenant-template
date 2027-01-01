@@ -268,6 +268,10 @@ func (a *Account) ResetPassword(ctx context.Context, token, newPassword, ip stri
 		if err != nil {
 			return fmt.Errorf("session: find user: %w", err)
 		}
+		// the link is not used up by a refused password: the user can try again with the same link
+		if err := a.mustDiffer(u, newPassword); err != nil {
+			return err
+		}
 		hash, err := a.d.Hasher.Hash(newPassword)
 		if err != nil {
 			return fmt.Errorf("session: hash password: %w", err)
@@ -284,6 +288,15 @@ func (a *Account) ResetPassword(ctx context.Context, token, newPassword, ip stri
 		a.d.Limiter.Hit(ctx, checks)
 	}
 	return err
+}
+
+// mustDiffer refuses a new password that is the current one: a reset or a change that keeps the old password
+// is no change (and a forgotten password that is "remembered" is better answered with a sign-in).
+func (a *Account) mustDiffer(u *user.User, plain string) error {
+	if same, _, _ := a.d.Hasher.Verify(plain, u.PasswordHash); same {
+		return fmt.Errorf("%w: the new password must differ from the current one", ErrWeakPassword)
+	}
+	return nil
 }
 
 // apply stores the new hash, ends every session and cancels the other open reset requests.
@@ -359,8 +372,8 @@ func (a *Account) ChangePassword(ctx context.Context, in ChangeInput) error {
 		if !ok {
 			return ErrWrongPassword
 		}
-		if same, _, _ := a.d.Hasher.Verify(in.New, u.PasswordHash); same {
-			return fmt.Errorf("%w: the new password must differ from the current one", ErrWeakPassword)
+		if err := a.mustDiffer(u, in.New); err != nil {
+			return err
 		}
 		if a.d.RequireOTPOnChange && a.otpOn() {
 			valid, err := a.checkOTP(ctx, u.ID, PurposeChange, in.OTP, "")

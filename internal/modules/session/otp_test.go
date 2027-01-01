@@ -189,6 +189,23 @@ func TestOTP_ForgotPasswordByEmailAndWhatsApp(t *testing.T) {
 	}
 }
 
+func TestOTP_ResetWithTheCurrentPasswordIsRefused(t *testing.T) {
+	for _, channel := range []string{ChannelEmail, ChannelWhatsApp} {
+		t.Run(channel, func(t *testing.T) {
+			o := newOTPFixture(t, false)
+			o.ask(t, channel)
+			n := o.deliver.last(t)
+			err := o.acct.ResetWithOTP(context.Background(), OTPReset{TenantCode: "tokoa", Identifier: "alice", Code: n.Code, NewPassword: alicePassword, IP: "10.0.0.1"})
+			if !errors.Is(err, ErrWeakPassword) {
+				t.Fatalf("the current password as the new one: %v", err)
+			}
+			if len(o.changes.rows) != 0 {
+				t.Fatalf("a refused reset must not be recorded: %+v", o.changes.rows)
+			}
+		})
+	}
+}
+
 func TestOTP_RequestIsSilentForUnknownOrWithoutDestination(t *testing.T) {
 	o := newOTPFixture(t, false)
 	o.alice.Phone = ""
