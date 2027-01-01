@@ -210,6 +210,29 @@ func TestReset_FullFlow(t *testing.T) {
 
 func (a *accountFixture) f() time.Time { return a.now }
 
+func TestCheckResetToken(t *testing.T) {
+	a := newAccountFixture(t, false)
+	ctx := context.Background()
+	a.request(t, "tokoa", "alice")
+	token := a.notify.last(t).Token
+
+	if err := a.acct.CheckResetToken(ctx, token, "10.0.0.1"); err != nil {
+		t.Fatalf("a fresh link: %v", err)
+	}
+	if err := a.acct.CheckResetToken(ctx, token, "10.0.0.1"); err != nil {
+		t.Fatalf("checking does not use the link up: %v", err)
+	}
+	if err := a.acct.CheckResetToken(ctx, "garbage", "10.0.0.1"); !errors.Is(err, ErrInvalidResetToken) {
+		t.Fatalf("garbage: %v", err)
+	}
+	if err := a.acct.ResetPassword(ctx, token, newPassword, "10.0.0.1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.acct.CheckResetToken(ctx, token, "10.0.0.1"); !errors.Is(err, ErrInvalidResetToken) {
+		t.Fatalf("a used link: %v", err)
+	}
+}
+
 func TestReset_TheCurrentPasswordIsRefusedAndTheLinkStaysUsable(t *testing.T) {
 	a := newAccountFixture(t, false)
 	ctx := context.Background()

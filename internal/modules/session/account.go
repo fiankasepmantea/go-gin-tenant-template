@@ -230,6 +230,48 @@ func (a *Account) findByID(ctx context.Context, level, id string) (*user.User, e
 
 // ---- reset with the token ----
 
+// CheckResetToken tells whether a reset link can still be used (not used, not expired, account active), without
+// using it, so the page of the link can say so before the user types a password. It counts against the same limit
+// as ResetPassword.
+func (a *Account) CheckResetToken(ctx context.Context, token, ip string) error {
+	level, tenantID, ok := parseRefreshToken(token)
+	if !ok {
+		return ErrInvalidResetToken
+	}
+	checks := []ratelimit.Check{{Key: "reset-token:ip:" + ip, Limit: 6 * a.d.Limits.Attempts, Window: a.d.Limits.Window}}
+	if wait, blocked := a.blocked(ctx, checks); blocked {
+		return &RateLimitedError{RetryAfter: wait}
+	}
+	if level == auth.LevelTenant {
+		ctx = tenantctx.WithID(ctx, tenantID)
+	}
+	err := a.d.Tx(ctx, level, func(ctx context.Context) error {
+		now := a.d.Now()
+		row, err := a.d.Resets.FindByHash(ctx, hashToken(token))
+		if errors.Is(err, core.ErrNotFound) {
+			return ErrInvalidResetToken
+		}
+		if err != nil {
+			return err
+		}
+		if row.UsedAt != nil || !now.Before(row.ExpiresAt) {
+			return ErrInvalidResetToken
+		}
+		u, err := a.findByID(ctx, level, row.UserID)
+		if errors.Is(err, core.ErrNotFound) || (err == nil && !u.IsActive) {
+			return ErrInvalidResetToken
+		}
+		if err != nil {
+			return fmt.Errorf("session: find user: %w", err)
+		}
+		return nil
+	})
+	if errors.Is(err, ErrInvalidResetToken) && a.d.Limiter != nil {
+		a.d.Limiter.Hit(ctx, checks)
+	}
+	return err
+}
+
 // ResetPassword sets a new password with the token from the e-mail. The token is single use. All sessions of
 // the user end, so that whoever had access with the old password is signed out.
 func (a *Account) ResetPassword(ctx context.Context, token, newPassword, ip string) error {

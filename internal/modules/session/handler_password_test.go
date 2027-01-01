@@ -39,6 +39,12 @@ func (f *fakeAccount) ResetPassword(_ context.Context, tok, pw, _ string) error 
 	return f.err
 }
 
+func (f *fakeAccount) CheckResetToken(_ context.Context, tok, _ string) error {
+	f.called++
+	f.resetTok = tok
+	return f.err
+}
+
 func (f *fakeAccount) ChangePassword(_ context.Context, in ChangeInput) error {
 	f.called++
 	f.changeIn = in
@@ -190,5 +196,22 @@ func TestHandler_LoginRateLimited(t *testing.T) {
 	}
 	if got := w.Header().Get("Retry-After"); got != "2" { // rounded up
 		t.Errorf("Retry-After = %q", got)
+	}
+}
+
+func TestHandler_ResetCheck(t *testing.T) {
+	acct := &fakeAccount{}
+	r := accountRouter(acct, nil)
+
+	w := post(r, "/api/v1/auth/password/reset/check", `{"token":" tok.en "}`)
+	if w.Code != http.StatusNoContent || acct.resetTok != "tok.en" {
+		t.Fatalf("status = %d, token = %q: %s", w.Code, acct.resetTok, w.Body)
+	}
+	acct.err = ErrInvalidResetToken
+	if w := post(r, "/api/v1/auth/password/reset/check", `{"token":"tok.en"}`); w.Code != http.StatusBadRequest {
+		t.Errorf("a dead link: status = %d", w.Code)
+	}
+	if w := post(r, "/api/v1/auth/password/reset/check", `{}`); w.Code != http.StatusUnprocessableEntity && w.Code != http.StatusBadRequest {
+		t.Errorf("no token: status = %d", w.Code)
 	}
 }

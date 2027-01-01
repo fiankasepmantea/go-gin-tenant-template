@@ -17,6 +17,7 @@ import (
 type accountService interface {
 	RequestReset(ctx context.Context, in ResetRequest) error
 	ResetPassword(ctx context.Context, token, newPassword, ip string) error
+	CheckResetToken(ctx context.Context, token, ip string) error
 	ChangePassword(ctx context.Context, in ChangeInput) error
 }
 
@@ -25,6 +26,7 @@ type accountService interface {
 //	POST /auth/password/forgot            {tenant_code?, identifier}  always 202
 //	POST /auth/platform/password/forgot   {identifier}                always 202
 //	POST /auth/password/reset             {token, new_password}       204
+//	POST /auth/password/reset/check       {token}                     204 while the link can be used, else 400
 //	POST /auth/password/change            {current_password, new_password}  204, needs a token
 //
 // Call it before RegisterRoutes. Without it these routes do not exist.
@@ -40,6 +42,7 @@ func (h *Handler) registerPassword(g *gin.RouterGroup) {
 	g.POST("/password/forgot", h.forgot(false))
 	g.POST("/platform/password/forgot", h.forgot(true))
 	g.POST("/password/reset", h.resetPassword)
+	g.POST("/password/reset/check", h.checkResetToken)
 	g.POST("/password/change", h.authenticate, h.changePassword)
 	h.registerOTP(g)
 }
@@ -52,6 +55,10 @@ type forgotRequest struct {
 type resetRequest struct {
 	Token       string `json:"token" binding:"required,max=200"`
 	NewPassword string `json:"new_password" binding:"required,max=1024"`
+}
+
+type tokenRequest struct {
+	Token string `json:"token" binding:"required,max=200"`
 }
 
 type changeRequest struct {
@@ -93,6 +100,18 @@ func (h *Handler) resetPassword(c *gin.Context) {
 		return
 	}
 	if err := h.account.ResetPassword(c.Request.Context(), strings.TrimSpace(req.Token), req.NewPassword, c.ClientIP()); err != nil {
+		h.fail(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func (h *Handler) checkResetToken(c *gin.Context) {
+	var req tokenRequest
+	if !bind(c, &req) {
+		return
+	}
+	if err := h.account.CheckResetToken(c.Request.Context(), strings.TrimSpace(req.Token), c.ClientIP()); err != nil {
 		h.fail(c, err)
 		return
 	}
