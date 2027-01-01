@@ -25,6 +25,7 @@ Table rules (see `docs/multi-tenancy.md`): `{table}_id uuid` (UUID v7), `{table}
 | 7 | `app_versions` | global, no RLS |
 | 8 | `endpoints.scope` | `tenant` or `platform`: which token level may use the endpoint |
 | 9 | `password_resets` | password reset requests (token hash, expiry, single use), RLS |
+| 29 | `password_history` | the name of the table of 28 (history of password and contact changes); `password_resets` stays the one-time links |
 | 28 | `password_changes_resets` | renames 25 to one history of password and contact changes (`change`, `reset`, `admin`, `email`, `phone`); `changed_by` is filled |
 | 27 | `users_phone_ix` | the WhatsApp number may be shared: the unique indexes of 000026 become a plain index |
 | 26 | `users.phone`, `otp_codes` | WhatsApp number of a user (E.164) and the one-time codes (hash, purpose, channel, attempts, expiry), RLS |

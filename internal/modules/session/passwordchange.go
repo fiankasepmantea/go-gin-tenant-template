@@ -22,11 +22,11 @@ const (
 )
 
 // PasswordChange is one completed change of the sign-in data: a password (change, reset, admin) or the e-mail
-// address or number. One table, password_changes_resets, holds all of them and Kind tells them apart.
+// address or number. One table, password_history, holds all of them and Kind tells them apart.
 // password_resets is not a history: it only holds the one-time links that wait to be used.
 type PasswordChange struct {
-	ID        string         `gorm:"column:password_change_reset_id;primaryKey"`
-	Unique    int64          `gorm:"column:password_change_reset_unique;->"`
+	ID        string         `gorm:"column:password_history_id;primaryKey"`
+	Unique    int64          `gorm:"column:password_history_unique;->"`
 	TenantID  *string        `gorm:"column:tenant_id"` // nil for platform admins
 	UserID    string         `gorm:"column:user_id"`
 	ChangedBy *string        `gorm:"column:changed_by"` // the user who did it (the user themselves, or the administrator)
@@ -37,7 +37,7 @@ type PasswordChange struct {
 	DeletedAt gorm.DeletedAt `gorm:"column:deleted_at;index"`
 }
 
-func (*PasswordChange) TableName() string { return "password_changes_resets" }
+func (*PasswordChange) TableName() string { return "password_history" }
 
 // ChangeStore keeps the history of password and contact changes (*ChangeRepository).
 type ChangeStore interface {
@@ -63,7 +63,7 @@ func (r *ChangeRepository) Record(ctx context.Context, c *PasswordChange) error 
 		c.TenantID = nil
 	}
 	if err := database.From(ctx, r.db).Create(c).Error; err != nil {
-		return fmt.Errorf("password_changes_resets: record: %w", err)
+		return fmt.Errorf("password_history: record: %w", err)
 	}
 	return nil
 }

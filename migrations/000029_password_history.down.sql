@@ -1,0 +1,10 @@
+ALTER TRIGGER password_history_updated_at ON password_history RENAME TO password_changes_resets_updated_at;
+ALTER INDEX password_history_user_ix RENAME TO password_changes_resets_user_ix;
+ALTER TABLE password_history RENAME CONSTRAINT password_history_kind_valid TO password_changes_resets_kind_valid;
+ALTER TABLE password_history RENAME CONSTRAINT password_history_user_same_tenant TO password_changes_resets_user_same_tenant;
+ALTER TABLE password_history RENAME CONSTRAINT password_history_tenant_id_fkey TO password_changes_resets_tenant_id_fkey;
+ALTER TABLE password_history RENAME CONSTRAINT password_history_unique_key TO password_changes_resets_unique_key;
+ALTER TABLE password_history RENAME CONSTRAINT password_history_pkey TO password_changes_resets_pkey;
+ALTER TABLE password_history RENAME COLUMN password_history_unique TO password_change_reset_unique;
+ALTER TABLE password_history RENAME COLUMN password_history_id TO password_change_reset_id;
+ALTER TABLE password_history RENAME TO password_changes_resets;
