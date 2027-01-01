@@ -458,7 +458,7 @@ func TestPasswordHistory_ResetAndChangeAreTold(t *testing.T) {
 	if len(a.changes.rows) != 1 {
 		t.Fatalf("rows = %+v", a.changes.rows)
 	}
-	if r := a.changes.rows[0]; r.Kind != ChangeReset || r.UserID != a.alice.ID || r.ChangedBy != nil || r.IPAddress != "10.0.0.9" {
+	if r := a.changes.rows[0]; r.Kind != ChangeReset || r.UserID != a.alice.ID || r.ChangedBy == nil || *r.ChangedBy != a.alice.ID || r.IPAddress != "10.0.0.9" {
 		t.Fatalf("reset row = %+v", r)
 	}
 

@@ -300,17 +300,15 @@ func (a *Account) apply(ctx context.Context, u *user.User, hash string, now time
 	return a.record(ctx, u.ID, kind, ip)
 }
 
-// record adds the change to the history (when there is one). A signed-in change is made by the user themselves;
-// the reset by e-mail has no signed-in actor.
+// record adds the change to the history (when there is one). The one who did it is the user themselves: a
+// signed-in change, a reset with the e-mailed link or a code, and a change of the contact are all made by the
+// owner of the account. An administrator's change is recorded by the user package, with the administrator.
 func (a *Account) record(ctx context.Context, userID, kind, ip string) error {
 	if a.d.Changes == nil {
 		return nil
 	}
-	c := &PasswordChange{UserID: userID, Kind: kind, IPAddress: truncate(ip, 64)}
-	if kind == ChangeSelf {
-		c.ChangedBy = &userID
-	}
-	return a.d.Changes.Record(ctx, c)
+	by := userID
+	return a.d.Changes.Record(ctx, &PasswordChange{UserID: userID, ChangedBy: &by, Kind: kind, IPAddress: truncate(ip, 64)})
 }
 
 // ---- change (logged in) ----

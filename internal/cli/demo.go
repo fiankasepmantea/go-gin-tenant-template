@@ -282,7 +282,7 @@ func (p *Provisioner) SeedDemo(ctx context.Context, code, plainPassword string, 
 			}
 		}
 		for _, u := range t.Users {
-			email := u.Username + "@" + t.Code + ".example.com"
+			email := demoEmail(u.Username, t.Code)
 			if e := contact.emailFor(u.Username); e != "" {
 				email = e
 			}
@@ -311,6 +311,25 @@ func (p *Provisioner) SeedDemo(ctx context.Context, code, plainPassword string, 
 				}
 			}
 			_, _ = fmt.Fprintf(out, "  tenant=%-12s username=%-16s group=%-11s rank=%d unit=%s\n", t.Code, u.Username, u.Group, u.Rank, u.UnitCode)
+		}
+	}
+	return nil
+}
+
+// demoEmail is the e-mail address a demo user gets when no inbox is given.
+func demoEmail(username, tenantCode string) string {
+	return username + "@" + tenantCode + ".example.com"
+}
+
+// RestoreDemoContact gives every demo user the default e-mail address (username@tenant.example.com) and no WhatsApp
+// number, which undoes `demo seed --email/--phone`.
+func (p *Provisioner) RestoreDemoContact(ctx context.Context, code string, out io.Writer) error {
+	for _, t := range demoPlan(code) {
+		for _, u := range t.Users {
+			if err := p.ResetUserContact(ctx, t.Code, u.Username, demoEmail(u.Username, t.Code)); err != nil {
+				return fmt.Errorf("user %s/%s: %w", t.Code, u.Username, err)
+			}
+			_, _ = fmt.Fprintf(out, "  tenant=%-12s username=%-16s email=%s\n", t.Code, u.Username, demoEmail(u.Username, t.Code))
 		}
 	}
 	return nil
@@ -362,6 +381,23 @@ func newDemoCmd() *cobra.Command {
 	seed.Flags().StringVar(&contact.Phone, "phone", "", "give every demo user this WhatsApp number (0812... or +62812...) (to try WhatsApp codes); also updates existing users")
 	seed.Flags().BoolVar(&stdin, "password-stdin", false, "read the password from stdin (required)")
 
-	cmd.AddCommand(seed)
+	restore := &cobra.Command{
+		Use:   "restore-contact",
+		Short: "Give the demo users their default e-mail address and no WhatsApp number again",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			p, closeFn, err := openProvisioner()
+			if err != nil {
+				return err
+			}
+			defer closeFn()
+			out := cmd.OutOrStdout()
+			_, _ = fmt.Fprintln(out, "demo accounts, contact restored:")
+			return p.RestoreDemoContact(context.Background(), code, out)
+		},
+	}
+	restore.Flags().StringVar(&code, "tenant", "demo", "code of the main demo tenant (the second one is <code>-b)")
+
+	cmd.AddCommand(seed, restore)
 	return cmd
 }

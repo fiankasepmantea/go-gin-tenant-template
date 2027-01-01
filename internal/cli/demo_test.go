@@ -350,3 +350,9 @@ func TestDemoContact_EmailFor(t *testing.T) {
 		}
 	}
 }
+
+func TestDemoEmail(t *testing.T) {
+	if got := demoEmail("kapolri", "demo"); got != "kapolri@demo.example.com" {
+		t.Errorf("demoEmail = %q", got)
+	}
+}

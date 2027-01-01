@@ -581,12 +581,16 @@ func (a *Account) ChangeContact(ctx context.Context, who Actor, in ContactInput)
 			return nil
 		}
 		var email, phone *string
+		kind := ChangePhone
 		if in.Channel == ChannelEmail {
-			email = &dest
+			email, kind = &dest, ChangeEmail
 		} else {
 			phone = &dest
 		}
-		return a.d.Contacts.UpdateContact(ctx, u.ID, email, phone)
+		if err := a.d.Contacts.UpdateContact(ctx, u.ID, email, phone); err != nil {
+			return err
+		}
+		return a.record(ctx, u.ID, kind, in.IP)
 	})
 	if err == nil && bad {
 		a.hit(ctx, checks)

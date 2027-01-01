@@ -1,0 +1,13 @@
+DELETE FROM password_changes_resets WHERE kind IN ('email', 'phone');
+ALTER TABLE password_changes_resets DROP CONSTRAINT password_changes_resets_kind_valid;
+ALTER TABLE password_changes_resets ADD CONSTRAINT password_changes_kind_valid CHECK (kind IN ('change', 'reset', 'admin'));
+ALTER SEQUENCE IF EXISTS password_changes_resets_unique_seq RENAME TO password_changes_password_change_unique_seq;
+ALTER TRIGGER password_changes_resets_updated_at ON password_changes_resets RENAME TO password_changes_updated_at;
+ALTER INDEX password_changes_resets_user_ix RENAME TO password_changes_user_ix;
+ALTER TABLE password_changes_resets RENAME CONSTRAINT password_changes_resets_user_same_tenant TO password_changes_user_same_tenant;
+ALTER TABLE password_changes_resets RENAME CONSTRAINT password_changes_resets_tenant_id_fkey TO password_changes_tenant_id_fkey;
+ALTER TABLE password_changes_resets RENAME CONSTRAINT password_changes_resets_unique_key TO password_changes_password_change_unique_key;
+ALTER TABLE password_changes_resets RENAME CONSTRAINT password_changes_resets_pkey TO password_changes_pkey;
+ALTER TABLE password_changes_resets RENAME COLUMN password_change_reset_unique TO password_change_unique;
+ALTER TABLE password_changes_resets RENAME COLUMN password_change_reset_id TO password_change_id;
+ALTER TABLE password_changes_resets RENAME TO password_changes;

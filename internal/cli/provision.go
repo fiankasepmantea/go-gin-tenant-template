@@ -462,6 +462,25 @@ func (p *Provisioner) SetUserContact(ctx context.Context, tenantCode, username, 
 	})
 }
 
+// ResetUserContact sets the e-mail address of a user and clears the WhatsApp number (used to undo the contact
+// that `demo seed --email/--phone` gave to the demo users).
+func (p *Provisioner) ResetUserContact(ctx context.Context, tenantCode, username, email string) error {
+	ctx, err := p.tenantByCode(ctx, tenantCode)
+	if err != nil {
+		return err
+	}
+	return p.tx(ctx, auth.LevelTenant, func(ctx context.Context) error {
+		u, err := p.users.FindByUsername(ctx, username)
+		if errors.Is(err, core.ErrNotFound) {
+			return nil // not seeded (yet): nothing to restore
+		}
+		if err != nil {
+			return err
+		}
+		return p.users.Update(ctx, u.ID, map[string]any{"email": strings.ToLower(strings.TrimSpace(email)), "phone": ""})
+	})
+}
+
 // SetUserGroup puts a user of the tenant into a group of the same tenant.
 func (p *Provisioner) SetUserGroup(ctx context.Context, tenantCode, username, groupName string) error {
 	ctx, err := p.tenantByCode(ctx, tenantCode)
