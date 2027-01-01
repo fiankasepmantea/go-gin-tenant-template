@@ -18,6 +18,7 @@ type Message struct {
 	To      []string // plain addresses, "user@example.com"
 	Subject string
 	Text    string
+	HTML    string // optional; when set the message carries both parts and the client shows the HTML
 }
 
 // Mailer sends messages. Send must be safe for concurrent use.

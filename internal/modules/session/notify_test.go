@@ -80,3 +80,30 @@ func TestMailNotifier_EscapesAndRefusesBadInput(t *testing.T) {
 		t.Error("a mailer is required")
 	}
 }
+
+func TestOTPNotifier_EmailShowsTheCodeBoldAndEscaped(t *testing.T) {
+	m := &captureMailer{}
+	n, err := NewOTPNotifier(m, nil, "Toko <App>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = n.SendOTP(context.Background(), OTPNotice{
+		Channel: ChannelEmail, Destination: "alice@a.test", Name: "Al<b>ice", Purpose: PurposeContact,
+		Code: "914633", ExpiresAt: time.Now().Add(10 * time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := m.got[0]
+	if !strings.Contains(msg.HTML, "<strong") || !strings.Contains(msg.HTML, ">914633</strong>") {
+		t.Errorf("html does not show the code in bold: %s", msg.HTML)
+	}
+	if strings.Contains(msg.HTML, "Al<b>ice") || strings.Contains(msg.HTML, "Toko <App>") {
+		t.Errorf("html is not escaped: %s", msg.HTML)
+	}
+	for _, want := range []string{"\n\n914633\n\n", "10 minutes", "Never share it"} {
+		if !strings.Contains(msg.Text, want) {
+			t.Errorf("text misses %q: %q", want, msg.Text)
+		}
+	}
+}
